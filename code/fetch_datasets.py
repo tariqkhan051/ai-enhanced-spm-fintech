@@ -731,11 +731,13 @@ REPO_CONFIG_DEFAULT = BASE_DIR / "repo_config.json"
 def _run_git(args: list, cwd: Path) -> str:
     result = subprocess.run(
         ["git"] + args, cwd=str(cwd),
-        capture_output=True, text=True
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace"
     )
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip())
-    return result.stdout.strip()
+        err_msg = result.stderr.strip() if result.stderr else "Unknown git error"
+        raise RuntimeError(err_msg)
+    return result.stdout.strip() if result.stdout else ""
 
 
 def load_repo_config(config_path: Path | str | None = None) -> list[dict] | None:

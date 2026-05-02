@@ -55,8 +55,18 @@
     "ts": "2026-05-02T20:23:55.760501"
   },
   "D10_company_repo": {
-    "status": "in_progress",
-    "detail": "",
-    "ts": "2026-05-02T20:23:55.805054"
+    "status": "completed",
+    "detail": "674 total commits from 2 repos \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D10_company_repo\\company_commits_merged.csv",
+    "ts": "2026-05-02T20:30:22.965849"
+  },
+  "D10_loop_nextgen": {
+    "status": "completed",
+    "detail": "660 commits",
+    "ts": "2026-05-02T20:30:21.760331"
+  },
+  "D10_loop_legacy": {
+    "status": "completed",
+    "detail": "14 commits",
+    "ts": "2026-05-02T20:30:22.960084"
   }
 }

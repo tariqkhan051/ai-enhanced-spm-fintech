@@ -57,14 +57,15 @@ PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 #  SHARED UTILITIES
 # ═══════════════════════════════════════════════════════════════════════════
 
-def load_first_csv(folder: Path, prefer_pattern: str | None = None) -> pd.DataFrame:
+def load_first_csv(folder: Path, prefer_pattern: str | None = None) -> pd.DataFrame | None:
     """
     Load a CSV from folder.  If prefer_pattern is given (regex), try matching
     filenames first so we don't accidentally load a README-adjacent tiny file.
     """
     csv_files = sorted(folder.rglob("*.csv"))
     if not csv_files:
-        raise FileNotFoundError(f"No CSV files in {folder}")
+        print(f"  [SKIP] No CSV files found in {folder.relative_to(BASE_DIR)}\n")
+        return None
 
     chosen = csv_files[0]
     if prefer_pattern:
@@ -138,7 +139,9 @@ def preprocess_D1():
     the raw column is DROPPED so the model cannot trivially learn label = f(raw).
     """
     folder = RAW_DIR / "D1_software_defect_prediction"
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
 
     # Identify defect label column (case-insensitive search)
     col_lower = {c.lower(): c for c in df.columns}
@@ -184,11 +187,9 @@ def preprocess_D1():
 
 def preprocess_D2():
     folder = RAW_DIR / "D2_github_issues"
-    if not folder.exists():
-        print("[SKIP] D2 folder not found.\n")
-        return
-
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
     df = to_dt(df, "created_at", "updated_at", "closed_at",
                "createdAt", "updatedAt", "closedAt")
 
@@ -213,10 +214,10 @@ def preprocess_D2():
     if text_cols:
         combined = df[text_cols].fillna("").astype(str).agg(" ".join, axis=1).str.lower()
         df["is_bug_issue"]       = combined.str.contains(
-            r"\b(bug|fix|error|crash|exception|traceback)\b", regex=True
+            r"\b(?:bug|fix|error|crash|exception|traceback)\b", regex=True
         ).astype(int)
         df["is_feature_request"] = combined.str.contains(
-            r"\b(feature|enhancement|improvement|request)\b", regex=True
+            r"\b(?:feature|enhancement|improvement|request)\b", regex=True
         ).astype(int)
 
     # Drop raw text columns – they're not numeric features
@@ -232,7 +233,9 @@ def preprocess_D2():
 
 def preprocess_D3():
     folder = RAW_DIR / "D3_agile_project_2024"
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
 
     col_lower = {c.lower(): c for c in df.columns}
 
@@ -309,7 +312,9 @@ def preprocess_D3():
 
 def preprocess_D4():
     folder = RAW_DIR / "D4_cicd_pipeline_logs"
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
     df = to_dt(df, "start_time", "end_time", "timestamp")
 
     # Pipeline duration
@@ -362,11 +367,9 @@ def preprocess_D4():
 
 def preprocess_D5():
     folder = RAW_DIR / "D5_agile_sprint_velocity"
-    if not folder.exists():
-        print("[SKIP] D5 folder not found.\n")
-        return
-
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
     col_lower = {c.lower(): c for c in df.columns}
 
     def find_col(*candidates):
@@ -426,7 +429,9 @@ def preprocess_D5():
 
 def preprocess_D6():
     folder = RAW_DIR / "D6_fintech_finance_dataset"
-    df = clean_base(load_first_csv(folder))
+    raw_df = load_first_csv(folder)
+    if raw_df is None: return
+    df = clean_base(raw_df)
     df = to_dt(df, "timestamp", "date", "transaction_date")
 
     col_lower = {c.lower(): c for c in df.columns}

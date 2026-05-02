@@ -1,0 +1,67 @@
+{
+  "D1_software_defect_prediction": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D2_github_issues": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D3_agile_project_2024": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D4_cicd_pipeline_logs": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D6_fintech_finance_dataset": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D5_sprint_velocity": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D7_promise": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D8_gh_archive": {
+    "status": "skipped",
+    "note": "already downloaded",
+    "ts": "2026-05-02T20:30:14.487829"
+  },
+  "D9_stripe_stripe-python": {
+    "status": "skipped",
+    "note": "D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\stripe_stripe-python_commits.csv already exists",
+    "ts": "2026-05-02T20:30:14.490925"
+  },
+  "D9_plaid_plaid-python": {
+    "status": "skipped",
+    "note": "D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\plaid_plaid-python_commits.csv already exists",
+    "ts": "2026-05-02T20:30:14.490925"
+  },
+  "D9_supaglue-labs_supaglue": {
+    "status": "skipped",
+    "note": "D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\supaglue-labs_supaglue_commits.csv already exists",
+    "ts": "2026-05-02T20:30:14.490925"
+  },
+  "D9_merged": {
+    "status": "ok",
+    "note": "1423 total commits \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\fintech_repos_merged.csv",
+    "ts": "2026-05-02T20:30:14.504575"
+  },
+  "D10_company_repo": {
+    "status": "ok",
+    "note": "674 total commits from 2 repos \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D10_company_repo\\company_commits_merged.csv",
+    "ts": "2026-05-02T20:30:22.965849"
+  }
+}
