@@ -30,13 +30,33 @@
     "ts": "2026-05-02T18:49:18.824022"
   },
   "D7_promise": {
-    "status": "failed",
-    "detail": "no data downloaded",
-    "ts": "2026-05-02T18:50:16.995335"
+    "status": "completed",
+    "detail": "4238 rows, 4 datasets \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D7_promise_defects\\promise_merged.csv",
+    "ts": "2026-05-02T19:13:52.334010"
   },
   "D8_gh_archive": {
+    "status": "completed",
+    "detail": "1740635 events, 0 day-errors \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D8_gh_archive\\gh_archive_sample.csv",
+    "ts": "2026-05-02T19:19:26.660309"
+  },
+  "D9_stripe_stripe-python": {
+    "status": "completed",
+    "detail": "500 commits \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\stripe_stripe-python_commits.csv",
+    "ts": "2026-05-02T19:41:45.004365"
+  },
+  "D9_plaid_plaid-python": {
+    "status": "completed",
+    "detail": "423 commits \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\plaid_plaid-python_commits.csv",
+    "ts": "2026-05-02T19:49:28.934524"
+  },
+  "D9_supaglue-labs_supaglue": {
+    "status": "completed",
+    "detail": "500 commits \u2192 D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D9_fintech_repos\\supaglue-labs_supaglue_commits.csv",
+    "ts": "2026-05-02T20:23:55.760501"
+  },
+  "D10_company_repo": {
     "status": "in_progress",
     "detail": "",
-    "ts": "2026-05-02T18:50:16.995335"
+    "ts": "2026-05-02T20:23:55.805054"
   }
 }
