@@ -128,15 +128,18 @@ def check_leakage(X: pd.DataFrame, y: pd.Series, dataset_name: str) -> list[str]
     Returns list of suspicious column names (printed as warning + excluded).
     """
     suspicious = []
-    for col in X.columns:
-        try:
-            corr = abs(X[col].corr(y.astype(float)))
-            if corr >= LEAKAGE_THRESHOLD:
-                suspicious.append(col)
-                print(f"  [LEAKAGE] {dataset_name}: '{col}' corr={corr:.4f} "
-                      f"≥ {LEAKAGE_THRESHOLD} → EXCLUDED")
-        except Exception:
-            pass
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        for col in X.columns:
+            try:
+                corr = abs(X[col].corr(y.astype(float)))
+                if corr >= LEAKAGE_THRESHOLD:
+                    suspicious.append(col)
+                    print(f"  [LEAKAGE] {dataset_name}: '{col}' corr={corr:.4f} "
+                          f"≥ {LEAKAGE_THRESHOLD} → EXCLUDED")
+            except Exception:
+                pass
     if not suspicious:
         print(f"  [OK] {dataset_name}: no leakage-suspect features found.")
     return suspicious
