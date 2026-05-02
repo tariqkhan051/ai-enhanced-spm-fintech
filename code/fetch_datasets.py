@@ -54,9 +54,12 @@ except ImportError:
 # CONFIGURATION
 # ═══════════════════════════════════════════════════════════════════════════
 
-BASE_DIR  = Path(__file__).resolve().parent
-DATA_DIR  = BASE_DIR / "data" / "raw"
-LOG_FILE  = BASE_DIR / "fetch_log.json"
+BASE_DIR        = Path(__file__).resolve().parent
+DATA_DIR        = BASE_DIR / "data" / "raw"
+LOG_FILE        = BASE_DIR / "fetch_log.json"
+CHECKPOINT_FILE = BASE_DIR / "fetch_checkpoint.json"
+FAILURES_FILE   = BASE_DIR / "fetch_failures.json"
+MAX_RETRIES_DEFAULT = 3
 
 KAGGLE_DATASETS = [
     ("semustafacevik/software-defect-prediction",         "D1_software_defect_prediction"),
@@ -134,12 +137,152 @@ def gh_headers(token: str | None) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# PROGRESS TRACKER & RETRY DOWNLOADER
+# ═══════════════════════════════════════════════════════════════════════════
+
+class ProgressTracker:
+    """JSON-based checkpoint tracker for resumable dataset fetching."""
+
+    def __init__(self, path: Path = CHECKPOINT_FILE, failures_path: Path = FAILURES_FILE):
+        self._path = path
+        self._failures_path = failures_path
+        self._state: dict = {}
+        self._failures: list = []
+        self._start_time = time.time()
+        self._load()
+
+    def _load(self):
+        if self._path.exists():
+            try:
+                self._state = json.loads(self._path.read_text())
+            except Exception:
+                self._state = {}
+        if self._failures_path.exists():
+            try:
+                self._failures = json.loads(self._failures_path.read_text())
+            except Exception:
+                self._failures = []
+
+    def save(self):
+        self._path.write_text(json.dumps(self._state, indent=2))
+        if self._failures:
+            self._failures_path.write_text(json.dumps(self._failures, indent=2))
+
+    def reset(self):
+        self._state = {}
+        self._failures = []
+        if self._path.exists():
+            self._path.unlink()
+        if self._failures_path.exists():
+            self._failures_path.unlink()
+
+    def status(self, key: str) -> str:
+        return self._state.get(key, {}).get("status", "pending")
+
+    def is_done(self, key: str) -> bool:
+        return self.status(key) == "completed"
+
+    def mark(self, key: str, status: str, detail: str = ""):
+        self._state[key] = {
+            "status": status,
+            "detail": detail,
+            "ts": datetime.utcnow().isoformat(),
+        }
+        self.save()
+
+    def mark_started(self, key: str):
+        self.mark(key, "in_progress")
+
+    def mark_completed(self, key: str, detail: str = ""):
+        self.mark(key, "completed", detail)
+
+    def mark_failed(self, key: str, error: str):
+        self.mark(key, "failed", error)
+        self._failures.append({"key": key, "error": error,
+                               "ts": datetime.utcnow().isoformat()})
+        self.save()
+
+    def sub_items_done(self, key: str) -> list:
+        return self._state.get(key, {}).get("sub_items", [])
+
+    def add_sub_item(self, key: str, item: str):
+        entry = self._state.setdefault(key, {"status": "in_progress", "sub_items": []})
+        subs = entry.setdefault("sub_items", [])
+        if item not in subs:
+            subs.append(item)
+        self.save()
+
+    def failed_keys(self) -> list:
+        return [k for k, v in self._state.items() if v.get("status") == "failed"]
+
+    def print_progress(self, dataset_keys: list, label: str = "Overall"):
+        done = sum(1 for k in dataset_keys if self.is_done(k))
+        total = len(dataset_keys)
+        elapsed = time.time() - self._start_time
+        bar_len = 30
+        filled = int(bar_len * done / max(total, 1))
+        bar = "█" * filled + "░" * (bar_len - filled)
+        print(f"\n  {label}: [{bar}] {done}/{total} datasets  "
+              f"({elapsed:.0f}s elapsed)")
+
+    def print_summary(self):
+        print(f"\n{'─' * 60}")
+        print(f"  {'Dataset':<25} {'Status':<12} {'Detail'}")
+        print(f"  {'─'*23}   {'─'*10}   {'─'*20}")
+        for key, info in sorted(self._state.items()):
+            st = info.get('status', '?')
+            icon = {'completed': '✓', 'failed': '✗', 'in_progress': '…',
+                    'skipped': '–'}.get(st, '?')
+            det = (info.get('detail', '') or '')[:40]
+            print(f"  {icon} {key:<23} {st:<12} {det}")
+        print(f"{'─' * 60}")
+
+
+def retry_download(url: str, max_retries: int = MAX_RETRIES_DEFAULT,
+                   timeout: int = 60, headers: dict | None = None,
+                   resume_path: Path | None = None) -> requests.Response:
+    """Download with retries, exponential backoff, and optional resume."""
+    hdrs = dict(headers) if headers else {}
+    existing_size = 0
+
+    if resume_path and resume_path.exists():
+        existing_size = resume_path.stat().st_size
+        hdrs["Range"] = f"bytes={existing_size}-"
+
+    last_err = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            resp = requests.get(url, headers=hdrs, timeout=timeout, stream=True)
+            if resp.status_code == 416:  # Range not satisfiable → already complete
+                resp.status_code = 200
+                resp._content = b""
+                return resp
+            resp.raise_for_status()
+            return resp
+        except (requests.RequestException, IOError) as e:
+            last_err = e
+            wait = min(2 ** attempt, 30)
+            print(f"    [RETRY {attempt}/{max_retries}] {type(e).__name__}: {e}  "
+                  f"(waiting {wait}s)")
+            time.sleep(wait)
+
+    raise last_err
+
+
+def print_step(step_num: int, total: int, label: str):
+    print(f"\n[{step_num}/{total}] {label}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # D1–D6  KAGGLE DATASETS
 # ═══════════════════════════════════════════════════════════════════════════
 
-def download_kaggle_datasets(results: dict):
+def download_kaggle_datasets(results: dict, tracker: ProgressTracker | None = None,
+                             max_retries: int = MAX_RETRIES_DEFAULT):
     if not KAGGLE_AVAILABLE:
         log_result(results, "D1-D6_kaggle", "skipped", "kaggle package not installed")
+        if tracker:
+            tracker.mark("D1-D6_kaggle", "skipped", "kaggle not installed")
         return
 
     try:
@@ -147,54 +290,88 @@ def download_kaggle_datasets(results: dict):
         api.authenticate()
     except Exception as e:
         log_result(results, "D1-D6_kaggle", "error", str(e))
+        if tracker:
+            tracker.mark_failed("D1-D6_kaggle", str(e))
         return
 
-    for slug, folder in KAGGLE_DATASETS:
+    total = len(KAGGLE_DATASETS)
+    for idx, (slug, folder) in enumerate(KAGGLE_DATASETS, 1):
         target = ensure_dir(DATA_DIR / folder)
         key    = folder
 
-        if already_done(target):
-            log_result(results, key, "skipped", "already downloaded (.done marker)")
+        if (tracker and tracker.is_done(key)) or already_done(target):
+            log_result(results, key, "skipped", "already downloaded")
+            if tracker and not tracker.is_done(key):
+                tracker.mark_completed(key, "already downloaded (.done marker)")
             continue
 
-        try:
-            print(f"  [INFO] Downloading Kaggle '{slug}' …")
-            api.dataset_download_files(slug, path=str(target), unzip=True)
-            mark_done(target)
-            log_result(results, key, "ok", f"saved to {target}")
-        except Exception as e:
-            log_result(results, key, "error", str(e))
+        if tracker:
+            tracker.mark_started(key)
+        print(f"  [{idx}/{total}] Downloading Kaggle '{slug}' …")
+
+        last_err = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                api.dataset_download_files(slug, path=str(target), unzip=True)
+                mark_done(target)
+                log_result(results, key, "ok", f"saved to {target}")
+                if tracker:
+                    tracker.mark_completed(key, f"saved to {target}")
+                last_err = None
+                break
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries:
+                    wait = min(2 ** attempt, 30)
+                    print(f"    [RETRY {attempt}/{max_retries}] {e} (waiting {wait}s)")
+                    time.sleep(wait)
+
+        if last_err:
+            log_result(results, key, "error", str(last_err))
+            if tracker:
+                tracker.mark_failed(key, str(last_err))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # D5  AGILE SPRINT VELOCITY (GitHub zip)
 # ═══════════════════════════════════════════════════════════════════════════
 
-def download_d5_sprint_velocity(results: dict):
+def download_d5_sprint_velocity(results: dict, tracker: ProgressTracker | None = None,
+                                max_retries: int = MAX_RETRIES_DEFAULT):
+    key = "D5_sprint_velocity"
     target = ensure_dir(DATA_DIR / "D5_agile_sprint_velocity")
 
-    if already_done(target):
-        log_result(results, "D5_sprint_velocity", "skipped", "already downloaded")
+    if (tracker and tracker.is_done(key)) or already_done(target):
+        log_result(results, key, "skipped", "already downloaded")
+        if tracker and not tracker.is_done(key):
+            tracker.mark_completed(key, "already downloaded (.done marker)")
         return
+
+    if tracker:
+        tracker.mark_started(key)
 
     url = f"https://github.com/{D5_REPO}/archive/refs/heads/{D5_BRANCH}.zip"
     try:
         print(f"  [INFO] Downloading D5 from {url} …")
-        resp = requests.get(url, timeout=60)
-        resp.raise_for_status()
+        resp = retry_download(url, max_retries=max_retries, timeout=60)
         with zipfile.ZipFile(io.BytesIO(resp.content)) as z:
             z.extractall(target)
         mark_done(target)
-        log_result(results, "D5_sprint_velocity", "ok", str(target))
+        log_result(results, key, "ok", str(target))
+        if tracker:
+            tracker.mark_completed(key, str(target))
     except Exception as e:
-        log_result(results, "D5_sprint_velocity", "error", str(e))
+        log_result(results, key, "error", str(e))
+        if tracker:
+            tracker.mark_failed(key, str(e))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # D7  PROMISE DEFECT DATASETS
 # ═══════════════════════════════════════════════════════════════════════════
 
-def download_promise_datasets(results: dict):
+def download_promise_datasets(results: dict, tracker: ProgressTracker | None = None,
+                              max_retries: int = MAX_RETRIES_DEFAULT):
     """
     Download 4 NASA PROMISE defect datasets (CM1, KC1, KC2, PC1).
 
@@ -209,20 +386,35 @@ def download_promise_datasets(results: dict):
       defects == False →  reliability_label = 0
       loc, v(g)        →  complexity proxies (speed/risk features)
     """
+    key = "D7_promise"
     target = ensure_dir(DATA_DIR / "D7_promise_defects")
 
-    if already_done(target):
-        log_result(results, "D7_promise", "skipped", "already downloaded")
+    if (tracker and tracker.is_done(key)) or already_done(target):
+        log_result(results, key, "skipped", "already downloaded")
+        if tracker and not tracker.is_done(key):
+            tracker.mark_completed(key, "already downloaded (.done marker)")
         return
 
-    frames = []
-    for name, url in PROMISE_DATASETS.items():
-        try:
-            print(f"  [INFO] Downloading PROMISE '{name}' …")
-            resp = requests.get(url, timeout=30)
-            resp.raise_for_status()
+    if tracker:
+        tracker.mark_started(key)
 
-            csv_path = target / f"{name}.csv"
+    already_fetched = tracker.sub_items_done(key) if tracker else []
+    frames = []
+    total_sub = len(PROMISE_DATASETS)
+
+    for idx, (name, url) in enumerate(PROMISE_DATASETS.items(), 1):
+        csv_path = target / f"{name}.csv"
+
+        # Skip sub-items already fetched in a prior run
+        if name in already_fetched and csv_path.exists():
+            print(f"  [{idx}/{total_sub}] PROMISE '{name}' ✓ (checkpoint)")
+            df = pd.read_csv(csv_path)
+            frames.append(df)
+            continue
+
+        try:
+            print(f"  [{idx}/{total_sub}] Downloading PROMISE '{name}' …")
+            resp = retry_download(url, max_retries=max_retries, timeout=30)
             csv_path.write_bytes(resp.content)
 
             df = pd.read_csv(csv_path)
@@ -237,6 +429,10 @@ def download_promise_datasets(results: dict):
             df["source_dataset"] = name
             frames.append(df)
 
+            if tracker:
+                tracker.add_sub_item(key, name)
+            print(f"    ✓ {name} ({len(df)} rows)")
+
         except Exception as e:
             log_result(results, f"D7_promise_{name}", "error", str(e))
 
@@ -245,17 +441,22 @@ def download_promise_datasets(results: dict):
         out = target / "promise_merged.csv"
         merged.to_csv(out, index=False)
         mark_done(target)
-        log_result(results, "D7_promise", "ok",
-                   f"{len(merged)} rows, {len(frames)} datasets → {out}")
+        detail = f"{len(merged)} rows, {len(frames)} datasets → {out}"
+        log_result(results, key, "ok", detail)
+        if tracker:
+            tracker.mark_completed(key, detail)
     else:
-        log_result(results, "D7_promise", "error", "no data downloaded")
+        log_result(results, key, "error", "no data downloaded")
+        if tracker:
+            tracker.mark_failed(key, "no data downloaded")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # D8  GH ARCHIVE SAMPLE
 # ═══════════════════════════════════════════════════════════════════════════
 
-def download_gh_archive(results: dict):
+def download_gh_archive(results: dict, tracker: ProgressTracker | None = None,
+                        max_retries: int = MAX_RETRIES_DEFAULT):
     """
     Download a 2-week GH Archive sample (one hour per day).
 
@@ -271,27 +472,49 @@ def download_gh_archive(results: dict):
       columns: date, hour, repo, org, event_type,
                commits_count, issue_action, pr_action
     """
+    key = "D8_gh_archive"
     target = ensure_dir(DATA_DIR / "D8_gh_archive")
 
-    if already_done(target):
-        log_result(results, "D8_gh_archive", "skipped", "already downloaded")
+    if (tracker and tracker.is_done(key)) or already_done(target):
+        log_result(results, key, "skipped", "already downloaded")
+        if tracker and not tracker.is_done(key):
+            tracker.mark_completed(key, "already downloaded (.done marker)")
         return
+
+    if tracker:
+        tracker.mark_started(key)
+
+    already_fetched = tracker.sub_items_done(key) if tracker else []
 
     end_date   = datetime.utcnow().date() - timedelta(days=1)
     start_date = end_date - timedelta(days=GH_ARCHIVE_DAYS - 1)
     rows       = []
     errors     = []
+    total_days = GH_ARCHIVE_DAYS
+    day_num    = 0
 
     current = start_date
     while current <= end_date:
+        day_num += 1
         date_str = current.strftime("%Y-%m-%d")
         url      = f"https://data.gharchive.org/{date_str}-{GH_ARCHIVE_HOUR}.json.gz"
 
-        try:
-            print(f"  [INFO] GH Archive {date_str} hour={GH_ARCHIVE_HOUR} …")
-            resp = requests.get(url, timeout=120)
-            resp.raise_for_status()
+        # Skip days already fetched in a prior run
+        if date_str in already_fetched:
+            print(f"  [{day_num}/{total_days}] GH Archive {date_str} ✓ (checkpoint)")
+            # Reload previously saved day-file if it exists
+            day_csv = target / f"day_{date_str}.csv"
+            if day_csv.exists():
+                df_day = pd.read_csv(day_csv)
+                rows.extend(df_day.to_dict("records"))
+            current += timedelta(days=1)
+            continue
 
+        try:
+            print(f"  [{day_num}/{total_days}] GH Archive {date_str} hour={GH_ARCHIVE_HOUR} …")
+            resp = retry_download(url, max_retries=max_retries, timeout=120)
+
+            day_rows = []
             with gzip.open(io.BytesIO(resp.content), "rt", encoding="utf-8",
                            errors="replace") as f:
                 for line in f:
@@ -325,7 +548,16 @@ def download_gh_archive(results: dict):
                     else:
                         continue   # skip noise events
 
-                    rows.append(row)
+                    day_rows.append(row)
+
+            # Save per-day CSV for resumability
+            if day_rows:
+                pd.DataFrame(day_rows).to_csv(target / f"day_{date_str}.csv", index=False)
+            rows.extend(day_rows)
+
+            if tracker:
+                tracker.add_sub_item(key, date_str)
+            print(f"    ✓ {date_str}: {len(day_rows)} events")
 
         except Exception as e:
             errors.append(f"{date_str}: {e}")
@@ -337,11 +569,15 @@ def download_gh_archive(results: dict):
         out = target / "gh_archive_sample.csv"
         df.to_csv(out, index=False)
         mark_done(target)
-        log_result(results, "D8_gh_archive", "ok",
-                   f"{len(df)} events, {len(errors)} day-errors → {out}")
+        detail = f"{len(df)} events, {len(errors)} day-errors → {out}"
+        log_result(results, key, "ok", detail)
+        if tracker:
+            tracker.mark_completed(key, detail)
     else:
-        log_result(results, "D8_gh_archive", "error",
-                   f"no data. Errors: {errors}")
+        detail = f"no data. Errors: {errors}"
+        log_result(results, key, "error", detail)
+        if tracker:
+            tracker.mark_failed(key, detail)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -357,7 +593,9 @@ def _is_bug_fix(message: str) -> bool:
     ])
 
 
-def fetch_fintech_repos(token: str | None, results: dict):
+def fetch_fintech_repos(token: str | None, results: dict,
+                        tracker: ProgressTracker | None = None,
+                        max_retries: int = MAX_RETRIES_DEFAULT):
     """
     For each FinTech repo, fetch up to GH_MAX_PAGES × GH_PER_PAGE commits
     via the GitHub REST API and extract:
@@ -367,15 +605,22 @@ def fetch_fintech_repos(token: str | None, results: dict):
     """
     target  = ensure_dir(DATA_DIR / "D9_fintech_repos")
     headers = gh_headers(token)
+    total_repos = len(FINTECH_REPOS)
 
-    for repo_path in FINTECH_REPOS:
+    for idx, repo_path in enumerate(FINTECH_REPOS, 1):
         owner, repo = repo_path.split("/")
         key         = f"D9_{owner}_{repo}"
         out_csv     = target / f"{owner}_{repo}_commits.csv"
 
-        if out_csv.exists():
+        if (tracker and tracker.is_done(key)) or out_csv.exists():
             log_result(results, key, "skipped", f"{out_csv} already exists")
+            if tracker and not tracker.is_done(key):
+                tracker.mark_completed(key, f"{out_csv} already exists")
             continue
+
+        if tracker:
+            tracker.mark_started(key)
+        print(f"  [{idx}/{total_repos}] Fetching {repo_path} …")
 
         rows = []
         page = 1
@@ -384,7 +629,8 @@ def fetch_fintech_repos(token: str | None, results: dict):
             url = (f"{GH_API_BASE}/repos/{owner}/{repo}/commits"
                    f"?per_page={GH_PER_PAGE}&page={page}")
             try:
-                resp = requests.get(url, headers=headers, timeout=30)
+                resp = retry_download(url, max_retries=max_retries,
+                                      timeout=30, headers=headers)
 
                 # Rate-limit handling
                 if resp.status_code == 403:
@@ -414,12 +660,15 @@ def fetch_fintech_repos(token: str | None, results: dict):
 
                     # Fetch individual commit for stats (additions/deletions)
                     stats = {}
-                    detail_resp = requests.get(
-                        f"{GH_API_BASE}/repos/{owner}/{repo}/commits/{sha}",
-                        headers=headers, timeout=30
-                    )
-                    if detail_resp.ok:
-                        stats = detail_resp.json().get("stats", {})
+                    try:
+                        detail_resp = retry_download(
+                            f"{GH_API_BASE}/repos/{owner}/{repo}/commits/{sha}",
+                            max_retries=2, timeout=30, headers=headers
+                        )
+                        if detail_resp.ok:
+                            stats = detail_resp.json().get("stats", {})
+                    except Exception:
+                        pass  # non-fatal: stats default to 0
 
                     additions = stats.get("additions", 0)
                     deletions = stats.get("deletions", 0)
@@ -443,15 +692,21 @@ def fetch_fintech_repos(token: str | None, results: dict):
 
             except Exception as e:
                 log_result(results, key, "error", f"page {page}: {e}")
+                if tracker:
+                    tracker.mark_failed(key, f"page {page}: {e}")
                 break
 
         if rows:
             df = pd.DataFrame(rows)
             df.to_csv(out_csv, index=False)
-            log_result(results, key, "ok",
-                       f"{len(df)} commits → {out_csv}")
+            detail = f"{len(df)} commits → {out_csv}"
+            log_result(results, key, "ok", detail)
+            if tracker:
+                tracker.mark_completed(key, detail)
         else:
             log_result(results, key, "error", "no commits fetched")
+            if tracker:
+                tracker.mark_failed(key, "no commits fetched")
 
     # Merge all repo CSVs into one file
     all_csvs = list(target.glob("*_commits.csv"))
@@ -481,7 +736,8 @@ def _run_git(args: list, cwd: Path) -> str:
     return result.stdout.strip()
 
 
-def extract_company_repo(repo_path: Path, results: dict):
+def extract_company_repo(repo_path: Path, results: dict,
+                         tracker: ProgressTracker | None = None):
     """
     Extract commit metadata from a local git repository.
 
@@ -495,16 +751,27 @@ def extract_company_repo(repo_path: Path, results: dict):
 
     Output: D10_company_repo/company_commits.csv
     """
+    key = "D10_company_repo"
     if repo_path is None:
-        log_result(results, "D10_company_repo", "skipped",
-                   "--company-repo not provided")
+        log_result(results, key, "skipped", "--company-repo not provided")
+        if tracker:
+            tracker.mark(key, "skipped", "not provided")
         return
 
     repo_path = Path(repo_path).resolve()
     if not (repo_path / ".git").exists():
-        log_result(results, "D10_company_repo", "error",
+        log_result(results, key, "error",
                    f"No .git directory found at {repo_path}")
+        if tracker:
+            tracker.mark_failed(key, f"No .git at {repo_path}")
         return
+
+    if tracker and tracker.is_done(key):
+        log_result(results, key, "skipped", "already completed (checkpoint)")
+        return
+
+    if tracker:
+        tracker.mark_started(key)
 
     target = ensure_dir(DATA_DIR / "D10_company_repo")
     out    = target / "company_commits.csv"
@@ -559,11 +826,15 @@ def extract_company_repo(repo_path: Path, results: dict):
         df = pd.DataFrame(rows)
         df.to_csv(out, index=False)
         mark_done(target)
-        log_result(results, "D10_company_repo", "ok",
-                   f"{len(df)} commits extracted → {out}")
+        detail = f"{len(df)} commits extracted → {out}"
+        log_result(results, key, "ok", detail)
+        if tracker:
+            tracker.mark_completed(key, detail)
 
     except Exception as e:
-        log_result(results, "D10_company_repo", "error", str(e))
+        log_result(results, key, "error", str(e))
+        if tracker:
+            tracker.mark_failed(key, str(e))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -580,63 +851,101 @@ def parse_args():
                    help="GitHub personal access token (raises rate limit to 5000/hr)")
     p.add_argument("--company-repo",    default=None, metavar="PATH",
                    help="Absolute path to local company git repo (D10)")
+    p.add_argument("--max-retries",     type=int, default=MAX_RETRIES_DEFAULT,
+                   help=f"Max retries per download (default: {MAX_RETRIES_DEFAULT})")
+    p.add_argument("--retry-failed",    action="store_true",
+                   help="Only retry previously failed datasets from checkpoint")
+    p.add_argument("--reset-checkpoint", action="store_true",
+                   help="Clear checkpoint file and start fresh")
     return p.parse_args()
 
 
 def main():
     args    = parse_args()
     results = {}
+    tracker = ProgressTracker()
+    retries = args.max_retries
+
+    if args.reset_checkpoint:
+        tracker.reset()
+        print("[INFO] Checkpoint cleared — starting fresh.")
+
+    if args.retry_failed:
+        failed = tracker.failed_keys()
+        if not failed:
+            print("[INFO] No failed datasets in checkpoint. Nothing to retry.")
+            return
+        print(f"[INFO] Retrying {len(failed)} failed dataset(s): {failed}")
+        # Reset failed items so they can be re-attempted
+        for k in failed:
+            tracker.mark(k, "pending")
 
     print("\n═══════════════════════════════════════════════════")
     print("  Thesis Dataset Fetcher — starting")
     print(f"  Output directory: {DATA_DIR}")
+    print(f"  Max retries: {retries}")
+    if CHECKPOINT_FILE.exists():
+        print(f"  Resuming from: {CHECKPOINT_FILE}")
     print("═══════════════════════════════════════════════════\n")
 
     ensure_dir(DATA_DIR)
 
+    steps_total = 6  # Kaggle, D5, D7, D8, D9, D10
+
     # ── D1–D6: Kaggle ──────────────────────────────────────────────────────
     if not args.skip_kaggle:
-        print("\n[STEP] D1–D6: Kaggle datasets")
-        download_kaggle_datasets(results)
+        print_step(1, steps_total, "D1–D6: Kaggle datasets")
+        download_kaggle_datasets(results, tracker, retries)
     else:
-        print("\n[SKIP] D1–D6: Kaggle (--skip-kaggle)")
+        print_step(1, steps_total, "D1–D6: Kaggle (SKIPPED)")
 
     # ── D5: Sprint Velocity (GitHub zip) ───────────────────────────────────
-    print("\n[STEP] D5: Agile Sprint Velocity (GitHub zip)")
-    download_d5_sprint_velocity(results)
+    print_step(2, steps_total, "D5: Agile Sprint Velocity (GitHub zip)")
+    download_d5_sprint_velocity(results, tracker, retries)
 
     # ── D7: PROMISE defect datasets ────────────────────────────────────────
-    print("\n[STEP] D7: PROMISE defect datasets")
-    download_promise_datasets(results)
+    print_step(3, steps_total, "D7: PROMISE defect datasets")
+    download_promise_datasets(results, tracker, retries)
+
+    tracker.print_progress(list(tracker._state.keys()))
 
     # ── D8: GH Archive sample ─────────────────────────────────────────────
     if not args.skip_gharchive:
-        print(f"\n[STEP] D8: GH Archive ({GH_ARCHIVE_DAYS} days × 1 hour/day)")
-        download_gh_archive(results)
+        print_step(4, steps_total,
+                   f"D8: GH Archive ({GH_ARCHIVE_DAYS} days × 1 hour/day)")
+        download_gh_archive(results, tracker, retries)
     else:
-        print("\n[SKIP] D8: GH Archive (--skip-gharchive)")
+        print_step(4, steps_total, "D8: GH Archive (SKIPPED)")
 
     # ── D9: FinTech GitHub repos ───────────────────────────────────────────
     token = args.github_token or os.getenv("GITHUB_TOKEN")
     if not token:
         print("\n[WARN] No GitHub token → D9 capped at 60 req/hr (slow). "
               "Pass --github-token or set $GITHUB_TOKEN.\n")
-    print("\n[STEP] D9: FinTech GitHub repos (commits + churn + bug flags)")
-    fetch_fintech_repos(token, results)
+    print_step(5, steps_total,
+               "D9: FinTech GitHub repos (commits + churn + bug flags)")
+    fetch_fintech_repos(token, results, tracker, retries)
 
     # ── D10: Company repo ──────────────────────────────────────────────────
-    print("\n[STEP] D10: Company repo (local git log)")
-    extract_company_repo(args.company_repo, results)
+    print_step(6, steps_total, "D10: Company repo (local git log)")
+    extract_company_repo(args.company_repo, results, tracker)
 
     # ── Summary ───────────────────────────────────────────────────────────
     save_log(results)
+    tracker.print_progress(list(tracker._state.keys()))
+    tracker.print_summary()
+
     ok      = sum(1 for v in results.values() if v["status"] == "ok")
     skipped = sum(1 for v in results.values() if v["status"] == "skipped")
     errors  = sum(1 for v in results.values() if v["status"] == "error")
 
     print(f"\n{'═'*51}")
     print(f"  Done.  OK={ok}  Skipped={skipped}  Errors={errors}")
-    print(f"  Log: {LOG_FILE}")
+    print(f"  Log:        {LOG_FILE}")
+    print(f"  Checkpoint: {CHECKPOINT_FILE}")
+    if errors:
+        print(f"  Failures:   {FAILURES_FILE}")
+        print(f"  Tip: rerun with --retry-failed to retry only failed items")
     print(f"{'═'*51}\n")
 
     if errors:
