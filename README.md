@@ -17,7 +17,7 @@ The project integrates machine learning models with an interactive dashboard to 
 
 - **Machine Learning Models (RF / DT / GBM)**  
   - Sprint performance prediction (Speed — D3, D5)  
-  - Defect prediction (Reliability — D1, D7)  
+  - Defect prediction (Reliability — Trained on D1, externally validated on D7 PROMISE)  
   - CI/CD failure prediction (Risk — D4)  
   - Bug-fix commit classification (D9, D10)  
   Generates confusion matrices, ROC curves, feature importance plots, and cross-validated metrics (balanced accuracy, MCC, F1, AUC).

@@ -404,12 +404,12 @@ def run_pipeline(
     # ── 1. Validate ───────────────────────────────────────────────────────
     if label_col not in df.columns:
         print(f"  [SKIP] Column '{label_col}' not in dataframe.")
-        return
+        return None, None
 
     df = df.dropna(subset=[label_col]).copy()
     if df.empty:
         print("  [SKIP] All label rows are NaN.")
-        return
+        return None, None
 
     feature_cols = [
         c for c in df.columns
@@ -418,7 +418,7 @@ def run_pipeline(
     ]
     if not feature_cols:
         print("  [SKIP] No numeric feature columns.")
-        return
+        return None, None
 
     X_raw = df[feature_cols].copy()
     y_raw = df[label_col].copy()
@@ -432,7 +432,7 @@ def run_pipeline(
 
     if y_raw.nunique() < 2:
         print("  [SKIP] Only one class present – model cannot learn.")
-        return
+        return None, None
 
     minority_n = int(class_counts.min())
     if minority_n < MIN_CLASS_SAMPLES:
@@ -447,7 +447,7 @@ def run_pipeline(
     safe_cols = [c for c in feature_cols if c not in suspect]
     if not safe_cols:
         print("  [SKIP] All features are leakage suspects. Check preprocessing.")
-        return
+        return None, None
 
     X = X_raw[safe_cols].values
     y = y_raw.values
@@ -495,6 +495,8 @@ def run_pipeline(
 
     roc_data: dict[str, tuple] = {}
 
+    final_model = None
+
     for model_name, model in models.items():
         from sklearn.base import clone
         m = clone(model)
@@ -503,6 +505,9 @@ def run_pipeline(
             fit_kwargs["sample_weight"] = compute_sample_weight("balanced", y_train_sm)
         m.fit(X_train_sm, y_train_sm, **fit_kwargs)
         y_pred = m.predict(X_test)
+
+        if model_name == best_model_name:
+            final_model = m
 
         print(f"\n  [{model_name}] Holdout classification report:")
         print(classification_report(y_test, y_pred, zero_division=0))
@@ -548,6 +553,8 @@ def run_pipeline(
         filename=f"{dataset_name}_model_comparison.png",
     )
 
+    return final_model, safe_cols
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  DATASET WRAPPERS
@@ -558,9 +565,9 @@ def run_D1():
     path = PROCESSED_DIR / "processed_D1_defects.csv"
     if not path.exists():
         print("[SKIP] D1: processed file not found.")
-        return
+        return None, None
     df = pd.read_csv(path)
-    run_pipeline(df, "reliability_target_defect", "D1_reliability")
+    return run_pipeline(df, "reliability_target_defect", "D1_reliability")
 
 
 def run_D3():
@@ -606,11 +613,16 @@ def run_D6():
     run_pipeline(df, "fintech_risk_label", "D6_fintech_risk")
 
 
-def run_D7():
+def run_D7(d1_model, d1_features):
     """
     D7 – PROMISE Defect Datasets (merged CM1/KC1/KC2/PC1).
     Provides a credible benchmark for the Reliability model.
+    Now validates the D1 trained model instead of training independently.
     """
+    if d1_model is None or d1_features is None:
+        print("[SKIP] D7: D1 model not provided.")
+        return
+
     path = PROCESSED_DIR / "processed_D7_promise.csv"
     # Fall back to raw merged if no preprocessing done yet
     fallback = BASE_DIR / "data" / "raw" / "D7_promise_defects" / "promise_merged.csv"
@@ -624,12 +636,48 @@ def run_D7():
     if "reliability_label" not in df.columns:
         print("[SKIP] D7: 'reliability_label' column missing.")
         return
-    run_pipeline(
-        df,
-        label_col="reliability_label",
-        dataset_name="D7_promise_reliability",
-        drop_cols=["defects"],   # original string label – drop to avoid leakage
+
+    print(f"\n{'─'*60}")
+    print(f"  Dataset : D7_promise_reliability (Validation)")
+    print(f"  Label   : reliability_label")
+    print(f"{'─'*60}")
+
+    for col in d1_features:
+        if col not in df.columns:
+            df[col] = 0
+
+    X_d7 = df[d1_features].copy()
+    X_d7 = X_d7.fillna(X_d7.median(numeric_only=True)).fillna(0).values
+    y_d7 = df["reliability_label"].values
+
+    if len(np.unique(y_d7)) < 2:
+        print("  [SKIP] D7: Only one class present in D7.")
+        return
+
+    y_pred = d1_model.predict(X_d7)
+
+    print("\n  [D1-Model on D7] Classification report:")
+    print(classification_report(y_d7, y_pred, zero_division=0))
+
+    cm = confusion_matrix(y_d7, y_pred)
+    labels = sorted(np.unique(np.concatenate([y_d7, y_pred])))
+    plot_confusion_matrix(
+        cm, labels,
+        title=f"D7_promise_reliability – D1_Model_Validation",
+        filename=f"D7_promise_reliability_validation_cm.png",
     )
+
+    if hasattr(d1_model, "predict_proba"):
+        try:
+            y_prob = d1_model.predict_proba(X_d7)[:, 1]
+            roc_data = {"D1_Model_on_D7": (y_d7, y_prob)}
+            plot_roc_overlay(
+                roc_data,
+                title="D7_promise_reliability – ROC Curves",
+                filename="D7_promise_reliability_validation_roc_overlay.png",
+            )
+        except Exception:
+            pass
 
 
 def run_D9():
@@ -742,12 +790,12 @@ def main():
     print(f"  SMOTE          : {'enabled' if SMOTE_AVAILABLE else 'DISABLED (install imbalanced-learn)'}")
     print("═" * 60)
 
-    run_D1()    # Reliability – defect prediction
+    d1_model, d1_features = run_D1()    # Reliability – defect prediction
     run_D3()    # Speed/risk – Agile project outcomes
     run_D4()    # Risk       – CI/CD pipeline failure
     run_D5()    # Speed      – underperforming sprint detection
     run_D6()    # FinTech    – domain risk label (if available)
-    run_D7()    # Reliability benchmark – PROMISE NASA datasets
+    run_D7(d1_model, d1_features)    # Reliability benchmark – PROMISE NASA datasets
     run_D9()    # Risk/speed – FinTech repo bug-fix commits
     run_D10()   # Company    – POS Android repo bug-fix commits
 
