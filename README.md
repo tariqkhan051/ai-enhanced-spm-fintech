@@ -86,7 +86,7 @@ README.md
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-username/ai-enhanced-spm-fintech.git
+git clone https://github.com/tariqkhan051/ai-enhanced-spm-fintech.git
 cd ai-enhanced-spm-fintech
 ```
 

@@ -75,12 +75,11 @@ D5_BRANCH = "master"
 
 # D7 – PROMISE repository defect datasets (hosted CSVs)
 #   Source: http://promise.site.uottawa.ca/SERepository/
-#   Mirror used: GitHub user 'klainfo' raw CSVs (widely used in lit)
 PROMISE_DATASETS = {
-    "cm1":  "https://raw.githubusercontent.com/klainfo/DefectData/master/CM1/CM1.csv",
-    "kc1":  "https://raw.githubusercontent.com/klainfo/DefectData/master/KC1/KC1.csv",
-    "kc2":  "https://raw.githubusercontent.com/klainfo/DefectData/master/KC2/KC2.csv",
-    "pc1":  "https://raw.githubusercontent.com/klainfo/DefectData/master/PC1/PC1.csv",
+    "cm1": "https://raw.githubusercontent.com/ApoorvaKrisna/NASA-promise-dataset-repository/main/cm1.csv",
+    "kc1": "https://raw.githubusercontent.com/ApoorvaKrisna/NASA-promise-dataset-repository/main/kc1.csv",
+    "kc2": "https://raw.githubusercontent.com/ApoorvaKrisna/NASA-promise-dataset-repository/main/kc2.csv",
+    "pc1": "https://raw.githubusercontent.com/ApoorvaKrisna/NASA-promise-dataset-repository/main/pc1.csv",
 }
 
 # D8 – GH Archive: 2-week window ending yesterday (hourly JSON.gz files)

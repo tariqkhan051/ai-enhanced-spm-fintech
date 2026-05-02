@@ -1,0 +1,42 @@
+{
+  "D1_software_defect_prediction": {
+    "status": "completed",
+    "detail": "saved to D:\\repos\\ai-enhanced-spm-fintech\\code\\data\\raw\\D1_software_defect_prediction",
+    "ts": "2026-05-02T18:42:25.334257"
+  },
+  "D2_github_issues": {
+    "status": "completed",
+    "detail": "already downloaded (.done marker)",
+    "ts": "2026-05-02T18:49:18.824022"
+  },
+  "D3_agile_project_2024": {
+    "status": "completed",
+    "detail": "already downloaded (.done marker)",
+    "ts": "2026-05-02T18:49:18.824022"
+  },
+  "D4_cicd_pipeline_logs": {
+    "status": "completed",
+    "detail": "already downloaded (.done marker)",
+    "ts": "2026-05-02T18:49:18.824022"
+  },
+  "D6_fintech_finance_dataset": {
+    "status": "completed",
+    "detail": "already downloaded (.done marker)",
+    "ts": "2026-05-02T18:49:18.824022"
+  },
+  "D5_sprint_velocity": {
+    "status": "completed",
+    "detail": "already downloaded (.done marker)",
+    "ts": "2026-05-02T18:49:18.824022"
+  },
+  "D7_promise": {
+    "status": "failed",
+    "detail": "no data downloaded",
+    "ts": "2026-05-02T18:50:16.995335"
+  },
+  "D8_gh_archive": {
+    "status": "in_progress",
+    "detail": "",
+    "ts": "2026-05-02T18:50:16.995335"
+  }
+}
