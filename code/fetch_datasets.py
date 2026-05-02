@@ -719,12 +719,15 @@ def fetch_fintech_repos(token: str | None, results: dict,
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# D10  COMPANY REPO (LOCAL GIT LOG EXTRACTION)
+# D10  COMPANY REPO (LOCAL GIT LOG EXTRACTION — MULTI-REPO, TAG-AWARE)
 # ═══════════════════════════════════════════════════════════════════════════
 
 COMPANY_GIT_LOG_FORMAT = (
     "%H|%ad|%an|%ae|%s"   # hash | date | author name | email | subject
 )
+
+REPO_CONFIG_DEFAULT = BASE_DIR / "repo_config.json"
+
 
 def _run_git(args: list, cwd: Path) -> str:
     result = subprocess.run(
@@ -736,24 +739,245 @@ def _run_git(args: list, cwd: Path) -> str:
     return result.stdout.strip()
 
 
-def extract_company_repo(repo_path: Path, results: dict,
-                         tracker: ProgressTracker | None = None):
+def load_repo_config(config_path: Path | str | None = None) -> list[dict] | None:
+    """Load repo_config.json. Returns list of repo dicts or None if missing."""
+    path = Path(config_path) if config_path else REPO_CONFIG_DEFAULT
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        repos = data.get("repos", [])
+        if not repos:
+            return None
+        return repos
+    except Exception as e:
+        print(f"  [WARN] Failed to parse {path}: {e}")
+        return None
+
+
+def _get_tags(repo_path: Path) -> list[str]:
+    """Return list of git tags in the repo."""
+    raw = _run_git(["tag"], cwd=repo_path)
+    if not raw:
+        return []
+    return [t.strip() for t in raw.splitlines() if t.strip()]
+
+
+def _parse_numstat_block(block: str, repo_name: str, branch: str,
+                         release_tag: str) -> dict | None:
+    """Parse one commit block from git log --numstat output."""
+    lines = block.strip().splitlines()
+    if not lines:
+        return None
+
+    # First line is the formatted header
+    header = lines[0]
+    parts = header.split("|", 4)
+    if len(parts) < 5:
+        return None
+
+    sha, date, author, email, subject = parts
+    insertions = deletions = files_changed = 0
+
+    # Remaining lines are numstat: additions\tdeletions\tfilename
+    for stat_line in lines[1:]:
+        stat_line = stat_line.strip()
+        if not stat_line:
+            continue
+        stat_parts = stat_line.split("\t")
+        if len(stat_parts) >= 2:
+            files_changed += 1
+            try:
+                ins = int(stat_parts[0]) if stat_parts[0] != "-" else 0
+                dels = int(stat_parts[1]) if stat_parts[1] != "-" else 0
+                insertions += ins
+                deletions += dels
+            except ValueError:
+                continue
+
+    return {
+        "sha":           sha.strip(),
+        "date":          date.strip(),
+        "author":        author.strip(),
+        "email_domain":  email.strip().split("@")[-1] if "@" in email else "",
+        "subject":       subject.strip(),
+        "insertions":    insertions,
+        "deletions":     deletions,
+        "churn":         insertions + deletions,
+        "files_changed": files_changed,
+        "is_bug_fix":    int(_is_bug_fix(subject)),
+        "repo_name":     repo_name,
+        "branch":        branch,
+        "release_tag":   release_tag,
+        "source":        "company_repo",
+    }
+
+
+def _extract_commits_from_ref(repo_path: Path, ref: str, repo_name: str,
+                               branch: str, release_tag: str) -> list[dict]:
+    """Extract all commits reachable from a ref using a single git log call."""
+    separator = "---COMMIT_SEPARATOR---"
+    fmt = f"{COMPANY_GIT_LOG_FORMAT}{separator}"
+
+    try:
+        raw = _run_git(
+            ["log", ref, f"--format={fmt}", "--numstat", "--date=iso"],
+            cwd=repo_path
+        )
+    except RuntimeError as e:
+        print(f"    [WARN] git log failed for ref '{ref}': {e}")
+        return []
+
+    if not raw:
+        return []
+
+    blocks = raw.split(separator)
+    rows = []
+    for block in blocks:
+        if not block.strip():
+            continue
+        row = _parse_numstat_block(block, repo_name, branch, release_tag)
+        if row:
+            rows.append(row)
+
+    return rows
+
+
+def process_repo(repo_cfg: dict) -> pd.DataFrame | None:
+    """Process a single repo entry from config. Returns DataFrame or None."""
+    name = repo_cfg["name"]
+    path = Path(repo_cfg["path"]).resolve()
+    mode = repo_cfg.get("mode", "main_only")
+    main_branch = repo_cfg.get("main_branch", "main")
+    include_tags = repo_cfg.get("include_tags", False)
+
+    if not (path / ".git").exists():
+        print(f"  [ERROR] No .git directory at {path} — skipping '{name}'")
+        return None
+
+    print(f"  [INFO] Processing repo '{name}' ({mode}) at {path}")
+
+    # ── Main branch commits (always first for dedup priority) ──────────
+    all_rows = _extract_commits_from_ref(
+        path, main_branch, name, "main", ""
+    )
+    print(f"    ✓ {main_branch}: {len(all_rows)} commits")
+
+    # ── Tag commits (if configured) ───────────────────────────────────
+    if include_tags and mode == "tag_and_main":
+        tags = _get_tags(path)
+        print(f"    Found {len(tags)} tags")
+        for tag in tags:
+            tag_rows = _extract_commits_from_ref(
+                path, tag, name, "tag", tag
+            )
+            all_rows.extend(tag_rows)
+            if tag_rows:
+                print(f"    ✓ tag '{tag}': {len(tag_rows)} commits")
+
+    if not all_rows:
+        return None
+
+    df = pd.DataFrame(all_rows)
+
+    # ── SHA-based deduplication (keep first = main branch priority) ────
+    before = len(df)
+    df = df.drop_duplicates(subset=["sha"], keep="first")
+    dupes = before - len(df)
+    if dupes:
+        print(f"    Deduplicated: {dupes} duplicate SHAs removed")
+
+    print(f"    Total unique commits for '{name}': {len(df)}")
+    return df
+
+
+def merge_all_repos(frames: list[pd.DataFrame], target_dir: Path) -> Path:
+    """Merge all repo DataFrames, global dedup, save merged CSV."""
+    merged = pd.concat(frames, ignore_index=True)
+
+    before = len(merged)
+    merged = merged.drop_duplicates(subset=["sha"], keep="first")
+    dupes = before - len(merged)
+    if dupes:
+        print(f"  [INFO] Global dedup removed {dupes} cross-repo duplicate SHAs")
+
+    out = target_dir / "company_commits_merged.csv"
+    merged.to_csv(out, index=False)
+    return out
+
+
+def extract_company_repos(args, results: dict,
+                          tracker: ProgressTracker | None = None):
     """
-    Extract commit metadata from a local git repository.
+    D10 entry point — multi-repo or single-repo extraction.
 
-    What is extracted (NO source code, NO file content):
-      commit hash, date, author name, email domain, subject line
-      → is_bug_fix flag
-      → numeric stats: insertions, deletions, files changed
-
-    The email domain (not full address) is retained for author diversity
-    analysis; full email is dropped in the output CSV.
-
-    Output: D10_company_repo/company_commits.csv
+    Priority:
+      1. --repo-config  → multi-repo config-driven mode
+      2. --company-repo → legacy single-repo fallback
+      3. Neither        → skip
     """
     key = "D10_company_repo"
+    target = ensure_dir(DATA_DIR / "D10_company_repo")
+
+    # ── Try config-driven multi-repo mode ─────────────────────────────
+    config_path = getattr(args, "repo_config", None)
+    repo_list = load_repo_config(config_path)
+
+    if repo_list:
+        if tracker and tracker.is_done(key):
+            log_result(results, key, "skipped", "already completed (checkpoint)")
+            return
+
+        if tracker:
+            tracker.mark_started(key)
+
+        print(f"  [INFO] Config-driven mode: {len(repo_list)} repos")
+        frames = []
+        for idx, repo_cfg in enumerate(repo_list, 1):
+            rname = repo_cfg.get("name", f"repo_{idx}")
+            sub_key = f"D10_{rname}"
+
+            if tracker and tracker.is_done(sub_key):
+                # Load previously saved per-repo CSV
+                per_repo_csv = target / f"{rname}_commits.csv"
+                if per_repo_csv.exists():
+                    print(f"  [{idx}/{len(repo_list)}] '{rname}' ✓ (checkpoint)")
+                    frames.append(pd.read_csv(per_repo_csv))
+                    continue
+
+            print(f"  [{idx}/{len(repo_list)}] Processing '{rname}' …")
+            df = process_repo(repo_cfg)
+            if df is not None and not df.empty:
+                per_repo_csv = target / f"{rname}_commits.csv"
+                df.to_csv(per_repo_csv, index=False)
+                frames.append(df)
+                if tracker:
+                    tracker.add_sub_item(key, rname)
+                    tracker.mark_completed(sub_key, f"{len(df)} commits")
+            else:
+                log_result(results, sub_key, "error", "no commits extracted")
+                if tracker:
+                    tracker.mark_failed(sub_key, "no commits extracted")
+
+        if frames:
+            out = merge_all_repos(frames, target)
+            mark_done(target)
+            detail = (f"{sum(len(f) for f in frames)} total commits "
+                      f"from {len(frames)} repos → {out}")
+            log_result(results, key, "ok", detail)
+            if tracker:
+                tracker.mark_completed(key, detail)
+        else:
+            log_result(results, key, "error", "no data from any repo")
+            if tracker:
+                tracker.mark_failed(key, "no data from any repo")
+        return
+
+    # ── Legacy single-repo fallback (--company-repo) ──────────────────
+    repo_path = getattr(args, "company_repo", None)
     if repo_path is None:
-        log_result(results, key, "skipped", "--company-repo not provided")
+        log_result(results, key, "skipped",
+                   "no --repo-config or --company-repo provided")
         if tracker:
             tracker.mark(key, "skipped", "not provided")
         return
@@ -773,68 +997,27 @@ def extract_company_repo(repo_path: Path, results: dict,
     if tracker:
         tracker.mark_started(key)
 
-    target = ensure_dir(DATA_DIR / "D10_company_repo")
-    out    = target / "company_commits.csv"
-
-    try:
-        print(f"  [INFO] Extracting git log from {repo_path} …")
-
-        raw = _run_git(
-            ["log", f"--format={COMPANY_GIT_LOG_FORMAT}", "--date=iso"],
-            cwd=repo_path
-        )
-
-        rows = []
-        for line in raw.splitlines():
-            parts = line.split("|", 4)
-            if len(parts) < 5:
-                continue
-            sha, date, author, email, subject = parts
-
-            # Fetch per-commit stat line
-            stat_raw = _run_git(
-                ["show", "--stat", "--format=", sha],
-                cwd=repo_path
-            )
-            insertions = deletions = files_changed = 0
-            for stat_line in stat_raw.splitlines():
-                if "insertion" in stat_line or "deletion" in stat_line:
-                    parts2 = stat_line.split(",")
-                    for p in parts2:
-                        p = p.strip()
-                        if "insertion" in p:
-                            insertions = int(p.split()[0])
-                        elif "deletion" in p:
-                            deletions = int(p.split()[0])
-                        elif "file" in p and "changed" in p:
-                            files_changed = int(p.split()[0])
-
-            rows.append({
-                "sha":           sha,
-                "date":          date,
-                "author":        author,
-                "email_domain":  email.split("@")[-1] if "@" in email else "",
-                "subject":       subject,
-                "insertions":    insertions,
-                "deletions":     deletions,
-                "churn":         insertions + deletions,
-                "files_changed": files_changed,
-                "is_bug_fix":    int(_is_bug_fix(subject)),
-                "source":        "company_repo",
-            })
-
-        df = pd.DataFrame(rows)
+    # Use new extraction with legacy-compatible output
+    repo_cfg = {
+        "name": repo_path.name,
+        "path": str(repo_path),
+        "mode": "main_only",
+        "main_branch": "main",
+        "include_tags": False,
+    }
+    df = process_repo(repo_cfg)
+    if df is not None and not df.empty:
+        out = target / "company_commits.csv"
         df.to_csv(out, index=False)
         mark_done(target)
         detail = f"{len(df)} commits extracted → {out}"
         log_result(results, key, "ok", detail)
         if tracker:
             tracker.mark_completed(key, detail)
-
-    except Exception as e:
-        log_result(results, key, "error", str(e))
+    else:
+        log_result(results, key, "error", "no commits extracted")
         if tracker:
-            tracker.mark_failed(key, str(e))
+            tracker.mark_failed(key, str("no commits extracted"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -850,7 +1033,9 @@ def parse_args():
     p.add_argument("--github-token",    default=None, metavar="TOKEN",
                    help="GitHub personal access token (raises rate limit to 5000/hr)")
     p.add_argument("--company-repo",    default=None, metavar="PATH",
-                   help="Absolute path to local company git repo (D10)")
+                   help="Absolute path to local company git repo (D10, legacy single-repo)")
+    p.add_argument("--repo-config",     default=None, metavar="PATH",
+                   help="Path to repo_config.json for multi-repo D10 extraction")
     p.add_argument("--max-retries",     type=int, default=MAX_RETRIES_DEFAULT,
                    help=f"Max retries per download (default: {MAX_RETRIES_DEFAULT})")
     p.add_argument("--retry-failed",    action="store_true",
@@ -926,9 +1111,9 @@ def main():
                "D9: FinTech GitHub repos (commits + churn + bug flags)")
     fetch_fintech_repos(token, results, tracker, retries)
 
-    # ── D10: Company repo ──────────────────────────────────────────────────
-    print_step(6, steps_total, "D10: Company repo (local git log)")
-    extract_company_repo(args.company_repo, results, tracker)
+    # ── D10: Company repo(s) ───────────────────────────────────────────────
+    print_step(6, steps_total, "D10: Company repo(s) (local git log)")
+    extract_company_repos(args, results, tracker)
 
     # ── Summary ───────────────────────────────────────────────────────────
     save_log(results)

@@ -109,10 +109,13 @@ python code/fetch_datasets.py [OPTIONS]
 | `--skip-kaggle`       | Skip Kaggle downloads (D1–D4, D6)                   |
 | `--skip-gharchive`    | Skip GH Archive download (D8) — large bandwidth     |
 | `--github-token TOKEN`| GitHub PAT (raises API rate limit to 5,000/hr)       |
-| `--company-repo PATH` | Path to local company git repo for D10               |
+| `--repo-config PATH`  | Path to `repo_config.json` for multi-repo D10 extraction |
+| `--company-repo PATH` | Path to local company git repo for D10 (legacy single-repo) |
 | `--max-retries N`     | Max retries per download (default: 3)                |
 | `--retry-failed`      | Retry only previously failed datasets from checkpoint|
 | `--reset-checkpoint`  | Clear checkpoint file and start fresh                |
+
+**Multi-Repo Extraction (D10):** By using `--repo-config code/repo_config.json`, the script extracts commits from multiple local repositories. It supports branch/tag-aware extraction and automatically deduplicates commits (using SHA) while preserving branch attribution.
 
 **Resumability:** Downloads are checkpointed to `fetch_checkpoint.json`. If interrupted, simply rerun the same command — completed datasets and sub-items are skipped automatically.
 
