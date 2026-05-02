@@ -516,7 +516,7 @@ def render_sidebar(datasets: dict, thresholds: dict) -> dict:
         "D6":  "D6 – FinTech Finance",
         "D7":  "D7 – PROMISE Defects",
         "D9":  "D9 – FinTech Repos",
-        "D10": "D10 – Company POS Repo",
+        "D10": "D10 – FinTech Company Code Repo",
     }
     for key, lbl in labels.items():
         df = datasets.get(key)
@@ -703,13 +703,13 @@ def main():
         st.subheader("Dataset Summary")
         summary_rows = []
         ds_meta = {
-            "D1":  ("Software Defects",      "reliability_target_defect", "Reliability"),
-            "D3":  ("Agile Projects 2024",   "speed_risk_indicator",      "Speed"),
-            "D4":  ("CI/CD Pipeline Logs",   "is_failed_pipeline",        "Risk"),
-            "D5":  ("Sprint Velocity",       "underperforming_sprint",    "Speed"),
-            "D7":  ("PROMISE Defects",       "reliability_label",         "Reliability"),
-            "D9":  ("FinTech Repos",         "is_bug_fix",                "Risk/Speed"),
-            "D10": ("Company POS Repo",      "is_bug_fix",                "Risk/Speed"),
+            "D1":  ("Software Defects",             "reliability_target_defect", "Reliability"),
+            "D3":  ("Agile Projects 2024",          "speed_risk_indicator",      "Speed"),
+            "D4":  ("CI/CD Pipeline Logs",          "is_failed_pipeline",        "Risk"),
+            "D5":  ("Sprint Velocity",              "underperforming_sprint",    "Speed"),
+            "D7":  ("PROMISE Defects",              "reliability_label",         "Reliability"),
+            "D9":  ("FinTech Repos",                "is_bug_fix",                "Risk/Speed"),
+            "D10": ("CFinTech Company Code Repo",   "is_bug_fix",                "Risk/Speed"),
         }
         for key, (name, label, domain) in ds_meta.items():
             df = datasets.get(key)
@@ -936,7 +936,7 @@ def main():
                 )
                 st.plotly_chart(fig_dow, use_container_width=True)
 
-            render_model_panel("D10", "is_bug_fix", results_all, "D10 Company POS Repo")
+            render_model_panel("D10", "is_bug_fix", results_all, "D10 FinTech Company Code Repo")
 
 
 if __name__ == "__main__":

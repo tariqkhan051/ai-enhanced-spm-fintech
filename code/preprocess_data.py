@@ -23,9 +23,9 @@ Critical fixes over v1
 
 New additions
 -------------
-  D7  PROMISE merged CSV           → reliability_label (already set by fetch)
-  D9  FinTech GitHub repo commits  → churn / bug-fix features
-  D10 Company POS repo commits     → same schema as D9
+  D7  PROMISE merged CSV                 → reliability_label (already set by fetch)
+  D9  FinTech GitHub repo commits        → churn / bug-fix features
+  D10 FinTech Company Code Repo commits  → same schema as D9
 
 Usage
 -----
@@ -541,7 +541,7 @@ def preprocess_D9():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  D10 – COMPANY POS REPO  (Bug-fix commit prediction)
+#  D10 – FINTECH COMPANY CODE REPO  (Bug-fix commit prediction)
 # ═══════════════════════════════════════════════════════════════════════════
 
 def preprocess_D10():

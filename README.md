@@ -49,7 +49,7 @@ The project integrates machine learning models with an interactive dashboard to 
 | D7  | PROMISE Defects (CM1–PC1)   | PROMISE repo      | Reliability   |
 | D8  | GH Archive Sample           | gharchive.org     | Activity      |
 | D9  | FinTech GitHub Repos        | GitHub API        | Risk/Speed    |
-| D10 | Company POS Repo            | Local git log     | Risk/Speed    |
+| D10 | FinTech Company Code Repo   | Local git log     | Risk/Speed    |
 
 ---
 
