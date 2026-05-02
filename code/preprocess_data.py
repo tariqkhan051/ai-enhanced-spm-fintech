@@ -233,8 +233,16 @@ def preprocess_D2():
 
 def preprocess_D3():
     folder = RAW_DIR / "D3_agile_project_2024"
-    raw_df = load_first_csv(folder)
-    if raw_df is None: return
+    
+    excel_files = list(folder.rglob("*.xlsx"))
+    if excel_files:
+        chosen = excel_files[0]
+        print(f"  [LOAD] {chosen.relative_to(BASE_DIR)}")
+        raw_df = pd.read_excel(chosen)
+    else:
+        raw_df = load_first_csv(folder)
+        
+    if raw_df is None or raw_df.empty: return
     df = clean_base(raw_df)
 
     col_lower = {c.lower(): c for c in df.columns}
@@ -550,9 +558,9 @@ def preprocess_D9():
 # ═══════════════════════════════════════════════════════════════════════════
 
 def preprocess_D10():
-    raw_path = RAW_DIR / "D10_company_repo" / "company_commits.csv"
+    raw_path = RAW_DIR / "D10_company_repo" / "company_commits_merged.csv"
     if not raw_path.exists():
-        print("[SKIP] D10: company_commits.csv not found. "
+        print("[SKIP] D10: company_commits_merged.csv not found. "
               "Pass --company-repo to fetch_datasets.py first.\n")
         return
 
