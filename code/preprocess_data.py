@@ -40,6 +40,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from archive_utils import archive_if_exists
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  PATHS
@@ -117,6 +119,7 @@ def report(df: pd.DataFrame, label_col: str, name: str):
 
 def save(df: pd.DataFrame, filename: str, label_col: str, name: str):
     out = PROCESSED_DIR / filename
+    archive_if_exists(out)
     df.to_csv(out, index=False)
     report(df, label_col, name)
     print(f"  [SAVE]   {out.relative_to(BASE_DIR)}  "

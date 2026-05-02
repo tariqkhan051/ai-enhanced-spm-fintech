@@ -33,6 +33,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from archive_utils import archive_if_exists
+
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.model_selection import StratifiedKFold
@@ -264,6 +266,7 @@ def plot_confusion_matrix(
             )
     plt.tight_layout()
     out = FIGURES_DIR / filename
+    archive_if_exists(out)
     fig.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    [PLOT] Confusion matrix → {out.name}")
@@ -292,6 +295,7 @@ def plot_roc_overlay(
     ax.legend(fontsize=9)
     plt.tight_layout()
     out = FIGURES_DIR / filename
+    archive_if_exists(out)
     fig.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    [PLOT] ROC overlay → {out.name}")
@@ -317,6 +321,7 @@ def plot_feature_importance(
     ax.bar_label(bars, fmt="%.3f", padding=3, fontsize=8)
     plt.tight_layout()
     out = FIGURES_DIR / filename
+    archive_if_exists(out)
     fig.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    [PLOT] Feature importance → {out.name}")
@@ -361,6 +366,7 @@ def plot_model_comparison(
     ax.set_axisbelow(True)
     plt.tight_layout()
     out = FIGURES_DIR / filename
+    archive_if_exists(out)
     fig.savefig(out, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    [PLOT] Model comparison → {out.name}")
@@ -715,6 +721,7 @@ def export_metrics():
     df_out = df_out[front + other]
 
     out_csv = FIGURES_DIR / "metrics_summary.csv"
+    archive_if_exists(out_csv)
     df_out.to_csv(out_csv, index=False)
     print(f"\n[EXPORT] metrics_summary.csv → {out_csv}")
     print(df_out[["dataset", "model",

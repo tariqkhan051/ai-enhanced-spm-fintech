@@ -2,6 +2,8 @@ import gitlab
 import pandas as pd
 from pathlib import Path
 
+from archive_utils import archive_if_exists
+
 # ---------- CONFIG ----------
 GITLAB_URL = "https://gitlab.com"  # change to your company's GitLab URL if self-hosted
 PRIVATE_TOKEN = "YOUR_PERSONAL_ACCESS_TOKEN_HERE"  # <-- keep this secret, don't commit to GitHub
@@ -48,5 +50,6 @@ df = pd.DataFrame(all_issues)
 # Optional anonymization: drop title/author if you want zero PII
 df = df.drop(columns=["title", "author"], errors="ignore")
 
+archive_if_exists(OUT_CSV)
 df.to_csv(OUT_CSV, index=False)
 print(f"[OK] Saved {len(df)} issues to {OUT_CSV}")
