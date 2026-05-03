@@ -232,86 +232,117 @@ def preprocess_D2():
 # ═══════════════════════════════════════════════════════════════════════════
 
 def preprocess_D3():
+    """
+    Actual D3 columns (Agile_Projects_Dataset.xlsx):
+      Agile Effectiveness, Risk Mitigation, Management Satisfaction,
+      Supply Chain Improvement, Time Efficiency, Cost Savings (%), Project Success
+ 
+    All are numeric. No sprint/story-point columns exist.
+ 
+    Label: speed_risk_indicator
+      = 1  when Project Success == 0  (project failed → at risk)
+      OR   Time Efficiency <= median  (slow delivery, regardless of outcome)
+      This gives a richer label than pure binary Project Success alone.
+ 
+    Features: all remaining numeric columns after dropping label source.
+    """
     folder = RAW_DIR / "D3_agile_project_2024"
-    
-    excel_files = list(folder.rglob("*.xlsx"))
-    if excel_files:
-        chosen = excel_files[0]
-        print(f"  [LOAD] {chosen.relative_to(BASE_DIR)}")
-        raw_df = pd.read_excel(chosen)
-    else:
-        raw_df = load_first_csv(folder)
-        
-    if raw_df is None or raw_df.empty: return
-    df = clean_base(raw_df)
-
+ 
+    # Load xlsx (no csv present)
+    xlsx_files = sorted(folder.rglob("*.xlsx"))
+    if not xlsx_files:
+        print("[SKIP] D3: no xlsx file found.\n")
+        return
+ 
+    chosen = xlsx_files[0]
+    print(f"  [LOAD] {chosen.relative_to(BASE_DIR)}")
+    df = pd.read_excel(chosen)
+ 
+    if df is None or df.empty:
+        print("[SKIP] D3: file is empty.\n")
+        return
+ 
+    df = df.drop_duplicates().replace([np.inf, -np.inf], np.nan)
+ 
+    print(f"  [D3] Columns: {df.columns.tolist()}")
+ 
+    # ── Normalise column names (strip spaces, lowercase for matching) ─────
+    col_map = {c: c.strip() for c in df.columns}
+    df = df.rename(columns=col_map)
     col_lower = {c.lower(): c for c in df.columns}
-
+ 
     def find_col(*candidates):
         for c in candidates:
-            if c in col_lower:
-                return col_lower[c]
+            if c.lower() in col_lower:
+                return col_lower[c.lower()]
         return None
-
-    sprint_dur   = find_col("sprint_duration", "sprint_duration_days",
-                            "duration_days", "sprint_length")
-    completed_sp = find_col("story_points_completed", "completed_story_points",
-                            "completed_points", "points_completed")
-    planned_sp   = find_col("story_points_planned", "planned_story_points",
-                            "planned_points", "points_planned")
-
-    # ── Feature engineering ───────────────────────────────────────────────
-    if completed_sp and sprint_dur:
-        df["sprint_velocity_pts_per_day"] = (
-            df[completed_sp] / df[sprint_dur].replace(0, np.nan)
-        )
-
-    if planned_sp and completed_sp:
-        df["completion_ratio"] = (
-            df[completed_sp] / df[planned_sp].replace(0, np.nan)
-        ).clip(0, 1)       # cap at 1.0 (over-delivery doesn't mean bad)
-
+ 
+    success_col      = find_col("project success", "project_success",
+                                "success", "outcome")
+    time_eff_col     = find_col("time efficiency", "time_efficiency",
+                                "timeefficiency", "sprint_velocity")
+    cost_col         = find_col("cost savings (%)", "cost savings",
+                                "cost_savings", "cost")
+ 
     # ── Label: speed_risk_indicator ───────────────────────────────────────
     #
-    # BUG-4 FIX: original used df.get("completion_ratio", 0) which returns
-    # the whole Series when the column exists.  We now access it explicitly.
-    #
-    # Label = 1 (at-risk sprint) when ANY of:
-    #   a) completion_ratio < 0.75  (missed ≥25% of planned work)
-    #   b) sprint velocity below bottom quartile of dataset
-    #
-    # Using OR (union) instead of AND (intersection) gives more class 1
-    # samples, reducing the severe imbalance seen in v1.
-
-    risk_conditions = pd.Series(False, index=df.index)
-
-    if "completion_ratio" in df.columns:
-        risk_conditions = risk_conditions | (df["completion_ratio"] < 0.75)
-
-    if "sprint_velocity_pts_per_day" in df.columns:
-        q25 = df["sprint_velocity_pts_per_day"].quantile(0.25)
-        risk_conditions = risk_conditions | (df["sprint_velocity_pts_per_day"] < q25)
-
-    if risk_conditions.any():
-        df["speed_risk_indicator"] = risk_conditions.astype(int)
-    else:
-        # Fallback: use planned load above median as a proxy for risk
-        if planned_sp:
-            median_load = df[planned_sp].median()
-            df["speed_risk_indicator"] = (df[planned_sp] > median_load).astype(int)
+    # Primary signal: Project Success == 0 → at risk
+    # Secondary signal: Time Efficiency at or below bottom quartile → slow
+    # OR logic → more class-1 samples, avoids severe imbalance
+ 
+    risk = pd.Series(False, index=df.index)
+ 
+    if success_col:
+        risk = risk | (pd.to_numeric(df[success_col], errors="coerce") == 0)
+        print(f"  [D3] Using '{success_col}' as primary risk signal")
+ 
+    if time_eff_col:
+        te  = pd.to_numeric(df[time_eff_col], errors="coerce")
+        q25 = te.quantile(0.25)
+        risk = risk | (te <= q25)
+        print(f"  [D3] Using '{time_eff_col}' (≤ Q25={q25:.1f}) as secondary signal")
+ 
+    if not risk.any():
+        # Hard fallback: split on median of first numeric column
+        num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+        if num_cols:
+            med = df[num_cols[0]].median()
+            risk = df[num_cols[0]] < med
+            print(f"  [D3] Fallback: using {num_cols[0]} < {med} as risk signal")
         else:
             df["speed_risk_indicator"] = np.nan
-
+            print("  [WARN] D3: could not derive label — no numeric columns found")
+            return
+ 
+    df["speed_risk_indicator"] = risk.astype(int)
+ 
     # ── LEAKAGE FIX ───────────────────────────────────────────────────────
-    # Drop completion_ratio: it's derived from the same story-point columns
-    # and is so tightly coupled to the label it would dominate feature importance.
-    # The raw story-point columns remain (they have independent predictive signal).
-    leaky = ["completion_ratio"]
+    # Drop Project Success — it directly encodes the label
+    leaky = [success_col] if success_col else []
     df = df.drop(columns=leaky, errors="ignore")
-
-    df = fill_numeric_median(df)
+ 
+    # Rename Cost Savings (%) — parentheses cause issues in some ML libs
+    if cost_col and cost_col in df.columns:
+        df = df.rename(columns={cost_col: "cost_savings_pct"})
+ 
+    # Strip spaces from all remaining column names
+    df.columns = [c.replace(" ", "_").replace("(", "").replace(")", "")
+                  .replace("%", "pct") for c in df.columns]
+ 
+    num_cols = df.select_dtypes(include=[np.number]).columns
+    df[num_cols] = df[num_cols].fillna(df[num_cols].median())
     df["source_dataset"] = "D3"
-    save(df, "processed_D3_agile.csv", "speed_risk_indicator", "D3 Speed/Risk")
+ 
+    out = PROCESSED_DIR / "processed_D3_agile.csv"
+    archive_if_exists(out)
+    df.to_csv(out, index=False)
+ 
+    vc  = df["speed_risk_indicator"].value_counts()
+    n   = len(df)
+    print(f"  [REPORT] D3 Speed/Risk | rows={n} | label='speed_risk_indicator'")
+    for cls, cnt in vc.items():
+        print(f"           class {cls}: {cnt} ({cnt/n*100:.1f}%)")
+    print(f"  [SAVE]   processed_D3_agile.csv ({n} rows x {len(df.columns)} cols)\n")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -319,54 +350,80 @@ def preprocess_D3():
 # ═══════════════════════════════════════════════════════════════════════════
 
 def preprocess_D4():
+    """
+    FIX: D4 is event-level data (one row per pipeline stage/job).
+    All columns except timestamp and status are strings → 0 numeric features
+    if processed row-by-row.
+
+    Solution: aggregate to pipeline_id level, which gives:
+      - n_events          : total events per pipeline run
+      - n_failed_events   : how many stages failed
+      - n_stages          : unique stages (Build / Test / Deploy)
+      - duration_min      : time from first to last event
+      - hour_of_day       : hour the pipeline started
+      - day_of_week       : day the pipeline started
+      - failure_event_pct : failed events / total events
+
+    Label: is_failed_pipeline = 1 if ANY event in the pipeline failed
+    """
     folder = RAW_DIR / "D4_cicd_pipeline_logs"
     raw_df = load_first_csv(folder)
-    if raw_df is None: return
-    df = clean_base(raw_df)
-    df = to_dt(df, "start_time", "end_time", "timestamp")
+    if raw_df is None:
+        return
 
-    # Pipeline duration
-    if "start_time" in df.columns and "end_time" in df.columns:
-        df["pipeline_duration_min"] = (
-            (df["end_time"] - df["start_time"]).dt.total_seconds() / 60
-        ).clip(lower=0)
+    df = raw_df.drop_duplicates().replace([np.inf, -np.inf], np.nan)
+    df = to_dt(df, "timestamp")
 
-    # Failure label
-    status_col = next(
-        (c for c in df.columns
-         if any(kw in c.lower() for kw in ["status", "result", "state"])),
-        None,
+    # ── Status mapping ────────────────────────────────────────────────────
+    fail_values = {"failed", "failure", "error", "broken", "unstable"}
+    df["event_failed"] = (
+        df["status"].astype(str).str.lower().isin(fail_values)
+    ).astype(int)
+
+    # ── Aggregate to pipeline level ───────────────────────────────────────
+    agg = df.groupby("pipeline_id").agg(
+        n_events        =("status",      "count"),
+        n_failed_events =("event_failed","sum"),
+        n_stages        =("stage_name",  "nunique"),
+        n_jobs          =("job_name",    "nunique"),
+        ts_first        =("timestamp",   "min"),
+        ts_last         =("timestamp",   "max"),
+    ).reset_index()
+
+    # Time-based features from pipeline start
+    agg["hour_of_day"]  = agg["ts_first"].dt.hour
+    agg["day_of_week"]  = agg["ts_first"].dt.dayofweek
+    agg["month"]        = agg["ts_first"].dt.month
+
+    # Duration in minutes (first event → last event of same pipeline)
+    agg["duration_min"] = (
+        (agg["ts_last"] - agg["ts_first"]).dt.total_seconds() / 60
+    ).clip(lower=0)
+
+    # Ratio of failed events
+    agg["failure_event_pct"] = (
+        agg["n_failed_events"] / agg["n_events"].replace(0, np.nan)
     )
-    if status_col:
-        df["is_failed_pipeline"] = (
-            df[status_col].astype(str).str.lower()
-            .isin(["failed", "failure", "error", "broken", "unstable"])
-        ).astype(int)
-    else:
-        df["is_failed_pipeline"] = np.nan
 
-    # ── LEAKAGE FIX ───────────────────────────────────────────────────────
-    # v1 created cicd_reliability_risk = f(is_failed_pipeline), then kept both.
-    # That intermediate column is NOT created here.
-    # Also drop raw status text columns – string categories, not numeric features.
-    drop_cols = []
-    if status_col:
-        drop_cols.append(status_col)
-    # Drop any other string/categorical pipeline stage columns
-    cat_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
-    drop_cols.extend(cat_cols)
-    df = df.drop(columns=drop_cols, errors="ignore")
+    # ── Label ─────────────────────────────────────────────────────────────
+    agg["is_failed_pipeline"] = (agg["n_failed_events"] > 0).astype(int)
 
-    # Additional engineered features (safe – don't encode label)
-    if "pipeline_duration_min" in df.columns:
-        df["duration_above_median"] = (
-            df["pipeline_duration_min"] > df["pipeline_duration_min"].median()
-        ).astype(int)
-        df["duration_log"] = np.log1p(df["pipeline_duration_min"])
+    # ── Drop non-numeric / identifier columns ─────────────────────────────
+    agg = agg.drop(columns=["pipeline_id", "ts_first", "ts_last"],
+                   errors="ignore")
 
-    df = fill_numeric_median(df)
-    df["source_dataset"] = "D4"
-    save(df, "processed_D4_cicd.csv", "is_failed_pipeline", "D4 CI/CD Failure")
+    num_cols = agg.select_dtypes(include=[np.number]).columns
+    agg[num_cols] = agg[num_cols].fillna(agg[num_cols].median())
+    agg["source_dataset"] = "D4"
+
+    out = PROCESSED_DIR / "processed_D4_cicd.csv"
+    archive_if_exists(out)
+    agg.to_csv(out, index=False)
+
+    vc  = agg["is_failed_pipeline"].value_counts()
+    print(f"  [REPORT] D4 CI/CD Failure | rows={len(agg)} | pipelines aggregated")
+    print(f"           class 0 (success): {vc.get(0,0)} | class 1 (failed): {vc.get(1,0)}")
+    print(f"  [SAVE]   processed_D4_cicd.csv ({len(agg)} rows x {len(agg.columns)} cols)\n")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -378,6 +435,28 @@ def preprocess_D5():
     raw_df = load_first_csv(folder)
     if raw_df is None: return
     df = clean_base(raw_df)
+    df.columns = df.columns.str.lower()
+
+    # If this is an issue-level dataset (like Aurora), aggregate it to the sprint level
+    if "sprint" in df.columns and "storypoint" in df.columns and "status" in df.columns:
+        df["sprint"] = df["sprint"].astype(str)
+        df["status_lower"] = df["status"].astype(str).str.lower()
+        sprint_records = []
+        for sprint_name, group in df.groupby("sprint"):
+            planned = pd.to_numeric(group["storypoint"], errors="coerce").fillna(0).sum()
+            completed = pd.to_numeric(
+                group[group["status_lower"].isin(["resolved", "closed", "done"])]["storypoint"], 
+                errors="coerce"
+            ).fillna(0).sum()
+            team_size = group["assignee"].nunique() if "assignee" in df.columns else 1
+            sprint_records.append({
+                "sprint": sprint_name,
+                "planned_points": planned,
+                "completed_points": completed,
+                "team_members": team_size
+            })
+        df = pd.DataFrame(sprint_records)
+
     col_lower = {c.lower(): c for c in df.columns}
 
     def find_col(*candidates):
@@ -386,10 +465,11 @@ def preprocess_D5():
                 return col_lower[c]
         return None
 
-    planned_col   = find_col("story_points", "storypoints", "total_story_points",
-                             "planned_story_points", "committed")
+    planned_col   = find_col("story_points", "storypoints", "storypoint", "total_story_points",
+                             "planned_story_points", "committed", "planned_points")
     completed_col = find_col("completed_story_points", "completed_points",
-                             "done_story_points", "actual_story_points", "velocity")
+                         "done_story_points", "actual_story_points",
+                         "velocity", "storypoint")
     team_size_col = find_col("team_size", "team_members", "members")
 
     # Engineered features (safe – none directly encodes the label)
@@ -417,12 +497,12 @@ def preprocess_D5():
         if planned_col and completed_col:
             q25_vel = df[completed_col].quantile(0.25)
             df["underperforming_sprint"] = (
-                df["underperforming_sprint"] | (df[completed_col] < q25_vel)
+                df["underperforming_sprint"] | (df[completed_col] <= q25_vel)
             ).astype(int)
         df = df.drop(columns=["shortfall_pct"], errors="ignore")   # LEAKAGE DROP
     elif completed_col:
         q25 = df[completed_col].quantile(0.25)
-        df["underperforming_sprint"] = (df[completed_col] < q25).astype(int)
+        df["underperforming_sprint"] = (df[completed_col] <= q25).astype(int)
     else:
         df["underperforming_sprint"] = np.nan
 
