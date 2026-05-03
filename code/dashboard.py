@@ -689,13 +689,10 @@ def main():
                 sev   = alert["severity"]
                 icon  = "🔴" if sev == "red" else "🟡"
                 color = "error" if sev == "red" else "warning"
-                with getattr(st, color)(icon=False):
-                    pass
-                st.markdown(
-                    f"{icon} **{alert['label']}**: "
-                    f"`{alert['value']:.1%}` exceeds threshold `{alert['threshold']:.0%}`  \n"
-                    f"→ *{alert['recommendation']}*"
-                )
+                msg = (f"{icon} **{alert['label']}**: "
+                       f"`{alert['value']:.1%}` exceeds threshold `{alert['threshold']:.0%}`\n\n"
+                       f"→ *{alert['recommendation']}*")
+                getattr(st, color)(msg)
 
         st.divider()
 
