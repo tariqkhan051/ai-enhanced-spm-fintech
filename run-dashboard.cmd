@@ -1,0 +1,1 @@
+streamlit run code/dashboard.py

@@ -2,6 +2,8 @@ import gitlab
 import pandas as pd
 from pathlib import Path
 
+from archive_utils import archive_if_exists
+
 # ---------- CONFIG ----------
 GITLAB_URL = "https://gitlab.com"  # or your self-hosted URL
 PRIVATE_TOKEN = "YOUR_PERSONAL_ACCESS_TOKEN_HERE"
@@ -39,5 +41,6 @@ while True:
 
 df = pd.DataFrame(all_pipelines)
 
+archive_if_exists(OUT_CSV)
 df.to_csv(OUT_CSV, index=False)
 print(f"[OK] Saved {len(df)} pipelines to {OUT_CSV}")
