@@ -23,6 +23,14 @@ Fixes over v1
 
 from __future__ import annotations
 
+import time
+_t0 = time.perf_counter()
+def log_time(msg: str):
+    elapsed = time.perf_counter() - _t0
+    print(f"[{elapsed:6.2f}s] {msg}", flush=True)
+
+log_time("Starting dashboard.py imports...")
+
 import pathlib
 import warnings
 from typing import Optional
@@ -47,6 +55,7 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.utils.class_weight import compute_sample_weight
 
 warnings.filterwarnings("ignore")
+log_time("Finished imports")
 
 try:
     from imblearn.over_sampling import SMOTE
@@ -259,29 +268,39 @@ def train_all_models(
     return results
 
 
-def get_model_results(datasets: dict) -> dict[str, Optional[dict]]:
-    """Collect trained model results for every dataset × label pair."""
-    spec = {
-        "D1":  ("D1",  "reliability_target_defect"),
-        "D2":  ("D2",  "is_bug_issue"),
-        "D3":  ("D3",  "speed_risk_indicator"),
-        "D4":  ("D4",  "is_failed_pipeline"),
-        "D5":  ("D5",  "underperforming_sprint"),
-        "D6":  ("D6",  "fintech_risk_label"),
-        "D7":  ("D7",  "reliability_label"),
-        "D8":  ("D8",  "has_issue_opened"),
-        "D9":  ("D9",  "is_bug_fix"),
-        "D10": ("D10", "is_bug_fix"),
-    }
-    out = {}
-    for key, (ds_key, label) in spec.items():
-        df = datasets.get(key)
-        if df is None or label not in df.columns:
-            out[key] = None
-            continue
-        _hash = hash(str(df.shape) + str(df.columns.tolist()))
-        out[key] = train_all_models(ds_key, label, _hash)
-    return out
+class LazyModelResults:
+    """Lazy evaluation of model results to speed up startup."""
+    def __init__(self, datasets: dict):
+        self.datasets = datasets
+        self._cache = {}
+        self.spec = {
+            "D1":  ("D1",  "reliability_target_defect"),
+            "D2":  ("D2",  "is_bug_issue"),
+            "D3":  ("D3",  "speed_risk_indicator"),
+            "D4":  ("D4",  "is_failed_pipeline"),
+            "D5":  ("D5",  "underperforming_sprint"),
+            "D6":  ("D6",  "fintech_risk_label"),
+            "D7":  ("D7",  "reliability_label"),
+            "D8":  ("D8",  "has_issue_opened"),
+            "D9":  ("D9",  "is_bug_fix"),
+            "D10": ("D10", "is_bug_fix"),
+        }
+
+    def get(self, key: str) -> Optional[dict]:
+        if key not in self._cache:
+            if key not in self.spec:
+                self._cache[key] = None
+            else:
+                ds_key, label = self.spec[key]
+                df = self.datasets.get(key)
+                if df is None or label not in df.columns:
+                    self._cache[key] = None
+                else:
+                    log_time(f"Training/Loading model for {key}...")
+                    _hash = hash(str(df.shape) + str(df.columns.tolist()))
+                    self._cache[key] = train_all_models(ds_key, label, _hash)
+                    log_time(f"Finished model for {key}")
+        return self._cache[key]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -622,39 +641,50 @@ def render_model_panel(
 # ═══════════════════════════════════════════════════════════════════════════
 
 def main():
+    log_time("Starting main execution")
     st.set_page_config(
         page_title="AI-Enhanced FinTech PM Dashboard",
         layout="wide",
         initial_sidebar_state="expanded",
     )
 
-    # ── Load data ──────────────────────────────────────────────────────────
-    with st.spinner("Loading datasets …"):
-        datasets = load_all_datasets()
-
-    # ── Train / load cached models ─────────────────────────────────────────
-    with st.spinner("Preparing models (first run only — cached after) …"):
-        results_all = get_model_results(datasets)
-
-    # ── Sidebar ────────────────────────────────────────────────────────────
-    thresholds = dict(DEFAULT_THRESHOLDS)
-    thresholds = render_sidebar(datasets, thresholds)
-
-    # ── KPIs & Alerts ─────────────────────────────────────────────────────
-    kpis   = compute_kpis(datasets)
-    alerts = generate_alerts(kpis, thresholds)
-
-    # ── Header ────────────────────────────────────────────────────────────
+    # ── Header (Rendered Early) ───────────────────────────────────────────
     st.title("AI-Enhanced Software Project Management Dashboard")
     st.caption(
         "FinTech Speed · Reliability · Risk  |  "
         "Random Forest · Decision Tree · Gradient Boosting  |  "
         f"{N_CV_FOLDS}-Fold Stratified CV"
     )
+    log_time("UI Header rendered")
+
+    # ── Load data ──────────────────────────────────────────────────────────
+    with st.spinner("Loading datasets …"):
+        log_time("Loading datasets...")
+        datasets = load_all_datasets()
+        log_time("Datasets loaded")
+
+    # ── Train / load cached models ─────────────────────────────────────────
+    with st.spinner("Preparing models (first run only — cached after) …"):
+        log_time("Initializing lazy model results...")
+        results_all = LazyModelResults(datasets)
+        log_time("Lazy model results initialized")
+
+    # ── Sidebar ────────────────────────────────────────────────────────────
+    log_time("Rendering sidebar...")
+    thresholds = dict(DEFAULT_THRESHOLDS)
+    thresholds = render_sidebar(datasets, thresholds)
+    log_time("Sidebar rendered")
+
+    # ── KPIs & Alerts ─────────────────────────────────────────────────────
+    log_time("Computing KPIs & Alerts...")
+    kpis   = compute_kpis(datasets)
+    alerts = generate_alerts(kpis, thresholds)
+    log_time("KPIs & Alerts computed")
 
     # ══════════════════════════════════════════════════════════════════════
     #  OVERVIEW TAB
     # ══════════════════════════════════════════════════════════════════════
+    log_time("Setting up tabs...")
     (
         tab_overview, tab_reliability,
         tab_risk, tab_speed,
@@ -667,6 +697,7 @@ def main():
         "📈 Model Comparison",
         "🏢 Company Repo (D10)",
     ])
+    log_time("Tabs configured")
 
     # ── Overview ──────────────────────────────────────────────────────────
     with tab_overview:
@@ -951,3 +982,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    log_time("Dashboard execution complete")
