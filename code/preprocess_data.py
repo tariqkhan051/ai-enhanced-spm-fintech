@@ -595,6 +595,40 @@ def preprocess_D7():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  D8 – GH ARCHIVE SAMPLE  (Activity Risk / Issue Prediction)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def preprocess_D8():
+    folder = RAW_DIR / "D8_gh_archive"
+    raw_path = folder / "gh_archive_sample.csv"
+    if not raw_path.exists():
+        print("[SKIP] D8: gh_archive_sample.csv not found.\n")
+        return
+
+    df = pd.read_csv(raw_path, low_memory=False)
+    df = clean_base(df)
+
+    df["is_issue_opened"] = (df["issue_action"] == "opened").astype(int)
+    df["is_pr_opened"] = (df["pr_action"] == "opened").astype(int)
+    df["is_pr_merged"] = (df["pr_action"] == "merged").astype(int)
+
+    agg = df.groupby("repo").agg(
+        total_commits=("commits_count", "sum"),
+        issues_opened=("is_issue_opened", "sum"),
+        prs_opened=("is_pr_opened", "sum"),
+        prs_merged=("is_pr_merged", "sum"),
+        active_days=("date", "nunique"),
+    ).reset_index()
+
+    agg["has_issue_opened"] = (agg["issues_opened"] > 0).astype(int)
+    agg = agg.drop(columns=["repo"], errors="ignore")
+
+    agg = fill_numeric_median(agg)
+    agg["source_dataset"] = "D8"
+    save(agg, "processed_D8_gh_archive.csv", "has_issue_opened", "D8 GH Archive")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  D9 – FINTECH GITHUB REPOS  (Bug-fix commit prediction)
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -689,6 +723,7 @@ def main():
     preprocess_D5()    # Speed       – sprint underperformance
     preprocess_D6()    # FinTech     – domain risk label
     preprocess_D7()    # Reliability – PROMISE benchmark
+    preprocess_D8()    # Risk/Activity – GH Archive
     preprocess_D9()    # Risk/speed  – FinTech GitHub commits
     preprocess_D10()   # Company     – POS Android repo commits
 

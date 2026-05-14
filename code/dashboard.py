@@ -114,11 +114,13 @@ def load_csv(filename: str) -> Optional[pd.DataFrame]:
 def load_all_datasets() -> dict[str, Optional[pd.DataFrame]]:
     return {
         "D1":  load_csv("processed_D1_defects.csv"),
+        "D2":  load_csv("processed_D2_issues.csv"),
         "D3":  load_csv("processed_D3_agile.csv"),
         "D4":  load_csv("processed_D4_cicd.csv"),
         "D5":  load_csv("processed_D5_sprints.csv"),
         "D6":  load_csv("processed_D6_fintech.csv"),
         "D7":  load_csv("processed_D7_promise.csv"),
+        "D8":  load_csv("processed_D8_gh_archive.csv"),
         "D9":  load_csv("processed_D9_fintech_repos.csv"),
         "D10": load_csv("processed_D10_company.csv"),
     }
@@ -152,9 +154,9 @@ def train_all_models(
     Cached by (dataset_key, label_col, data_hash) so reruns are instant.
     """
     df = load_csv(f"processed_{dataset_key}_*.csv".replace("*", {
-        "D1": "defects", "D3": "agile", "D4": "cicd",
+        "D1": "defects", "D2": "issues", "D3": "agile", "D4": "cicd",
         "D5": "sprints", "D6": "fintech", "D7": "promise",
-        "D9": "fintech_repos", "D10": "company",
+        "D8": "gh_archive", "D9": "fintech_repos", "D10": "company",
     }.get(dataset_key, dataset_key)))
 
     if df is None or label_col not in df.columns:
@@ -261,10 +263,13 @@ def get_model_results(datasets: dict) -> dict[str, Optional[dict]]:
     """Collect trained model results for every dataset × label pair."""
     spec = {
         "D1":  ("D1",  "reliability_target_defect"),
+        "D2":  ("D2",  "is_bug_issue"),
         "D3":  ("D3",  "speed_risk_indicator"),
         "D4":  ("D4",  "is_failed_pipeline"),
         "D5":  ("D5",  "underperforming_sprint"),
+        "D6":  ("D6",  "fintech_risk_label"),
         "D7":  ("D7",  "reliability_label"),
+        "D8":  ("D8",  "has_issue_opened"),
         "D9":  ("D9",  "is_bug_fix"),
         "D10": ("D10", "is_bug_fix"),
     }
@@ -294,10 +299,13 @@ def compute_kpis(datasets: dict) -> dict:
         return None, 0
 
     kpis["defect_rate"],          kpis["d1_n"]  = rate(datasets["D1"],  "reliability_target_defect")
+    kpis["issue_bug_rate"],       kpis["d2_n"]  = rate(datasets["D2"],  "is_bug_issue")
     kpis["failure_rate"],         kpis["d4_n"]  = rate(datasets["D4"],  "is_failed_pipeline")
     kpis["under_rate"],           kpis["d5_n"]  = rate(datasets["D5"],  "underperforming_sprint")
     kpis["speed_risk_rate"],      kpis["d3_n"]  = rate(datasets["D3"],  "speed_risk_indicator")
+    kpis["fintech_risk_rate"],    kpis["d6_n"]  = rate(datasets["D6"],  "fintech_risk_label")
     kpis["promise_defect_rate"],  kpis["d7_n"]  = rate(datasets["D7"],  "reliability_label")
+    kpis["issue_open_rate"],      kpis["d8_n"]  = rate(datasets["D8"],  "has_issue_opened")
     kpis["bugfix_rate"],          kpis["d9_n"]  = rate(datasets["D9"],  "is_bug_fix")
     kpis["company_bugfix_rate"],  kpis["d10_n"] = rate(datasets["D10"], "is_bug_fix")
     return kpis
@@ -510,11 +518,13 @@ def render_sidebar(datasets: dict, thresholds: dict) -> dict:
     st.sidebar.subheader("Dataset Status")
     labels = {
         "D1":  "D1 – Software Defects",
+        "D2":  "D2 – GitHub Issues",
         "D3":  "D3 – Agile Projects",
         "D4":  "D4 – CI/CD Logs",
         "D5":  "D5 – Sprint Velocity",
         "D6":  "D6 – FinTech Finance",
         "D7":  "D7 – PROMISE Defects",
+        "D8":  "D8 – GH Archive",
         "D9":  "D9 – FinTech Repos",
         "D10": "D10 – FinTech Company Code Repo",
     }
@@ -701,10 +711,13 @@ def main():
         summary_rows = []
         ds_meta = {
             "D1":  ("Software Defects",             "reliability_target_defect", "Reliability"),
+            "D2":  ("GitHub Issues",                "is_bug_issue",              "Risk/Reliability"),
             "D3":  ("Agile Projects 2024",          "speed_risk_indicator",      "Speed"),
             "D4":  ("CI/CD Pipeline Logs",          "is_failed_pipeline",        "Risk"),
             "D5":  ("Sprint Velocity",              "underperforming_sprint",    "Speed"),
+            "D6":  ("FinTech Finance Dataset",      "fintech_risk_label",        "Risk"),
             "D7":  ("PROMISE Defects",              "reliability_label",         "Reliability"),
+            "D8":  ("GH Archive Sample",            "has_issue_opened",          "Risk/Activity"),
             "D9":  ("FinTech Repos",                "is_bug_fix",                "Risk/Speed"),
             "D10": ("CFinTech Company Code Repo",   "is_bug_fix",                "Risk/Speed"),
         }

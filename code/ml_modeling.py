@@ -573,6 +573,16 @@ def run_D1():
     return run_pipeline(df, "reliability_target_defect", "D1_reliability")
 
 
+def run_D2():
+    """D2 – GitHub Issues (Bug Issue Prediction)."""
+    path = PROCESSED_DIR / "processed_D2_issues.csv"
+    if not path.exists():
+        print("[SKIP] D2: processed file not found.")
+        return
+    df = pd.read_csv(path)
+    run_pipeline(df, "is_bug_issue", "D2_github_issues")
+
+
 def run_D3():
     """D3 – Agile Project 2024 (Speed / risk indicator)."""
     path = PROCESSED_DIR / "processed_D3_agile.csv"
@@ -681,6 +691,19 @@ def run_D7(d1_model, d1_features):
             )
         except Exception:
             pass
+
+
+def run_D8():
+    """D8 – GH Archive (Issue opening prediction based on activity)."""
+    path = PROCESSED_DIR / "processed_D8_gh_archive.csv"
+    if not path.exists():
+        print("[SKIP] D8: processed file not found.")
+        return
+    df = pd.read_csv(path)
+    if "has_issue_opened" not in df.columns or df["has_issue_opened"].nunique() < 2:
+        print("[SKIP] D8: label missing or single class.")
+        return
+    run_pipeline(df, "has_issue_opened", "D8_gh_archive_activity")
 
 
 def run_D9():
@@ -794,11 +817,13 @@ def main():
     print("═" * 60)
 
     d1_model, d1_features = run_D1()    # Reliability – defect prediction
+    run_D2()    # Reliability/Risk – GitHub Issues
     run_D3()    # Speed/risk – Agile project outcomes
     run_D4()    # Risk       – CI/CD pipeline failure
     run_D5()    # Speed      – underperforming sprint detection
     run_D6()    # FinTech    – domain risk label (if available)
     run_D7(d1_model, d1_features)    # Reliability benchmark – PROMISE NASA datasets
+    run_D8()    # Risk/Activity – GH Archive
     run_D9()    # Risk/speed – FinTech repo bug-fix commits
     run_D10()   # Company    – POS Android repo bug-fix commits
 
