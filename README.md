@@ -42,6 +42,7 @@ The project integrates machine learning models with an interactive dashboard to 
 | ID  | Name                        | Source            | Domain        |
 |-----|-----------------------------|-------------------|---------------|
 | D1  | Software Defect Prediction  | Kaggle            | Reliability   |
+| D2  | GitHub Issues               | Kaggle            | Risk/Reliability |
 | D3  | Agile Project Dataset 2024  | Kaggle            | Speed         |
 | D4  | CI/CD Pipeline Logs         | Kaggle            | Risk          |
 | D5  | Sprint Velocity             | GitHub (zip)      | Speed         |
@@ -58,7 +59,6 @@ The project integrates machine learning models with an interactive dashboard to 
 ```
 /code
     fetch_datasets.py           # Download all datasets (resumable, with retries)
-    generate-data.py            # Synthetic data generation utilities
     preprocess_data.py          # Clean & transform raw → processed datasets
     ml_modeling.py              # Train RF / DT / GBM models, save results
     dashboard.py                # Streamlit interactive dashboard
